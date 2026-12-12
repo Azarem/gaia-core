@@ -26,14 +26,12 @@ export class RomProcessor {
     const asmFiles : ChunkFile[] = [];
     const compression = this.writer.root.compression;
     const canCompress = !!compression;
-    const conditionFiles : string[] = [];
+    const conditionFiles = allFiles.map(file => file.name);
 
     if(modules) conditionFiles.push(...modules);
     
     const dummyMap: Record<string, number> = {};
     for (const file of allFiles) {
-      conditionFiles.push(file.name);
-
       if (file.type.isPatch) { patches.push(file); asmFiles.push(file);} 
       else if (file.type.isBlock) asmFiles.push(file);
       else if (!file.struct) continue;
@@ -178,6 +176,7 @@ export class RomProcessor {
               masterLookup[label] = newPart;
               file.parts![dstIx++] = newPart;
               newPart.file = file;
+              newPart.label = override.name;
               continue;
             case 'head':
             case 'tail':

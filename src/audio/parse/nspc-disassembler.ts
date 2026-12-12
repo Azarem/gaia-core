@@ -1,5 +1,5 @@
-import { SPC_SLOT_BASE, nspcPitchToMidi } from '../constants.js';
-import type { NspcEvent, NspcSong, NspcTrack } from '../types.js';
+import { SPC_SLOT_BASE, nspcPitchToMidi } from '../constants';
+import type { NspcEvent, NspcSong, NspcTrack } from '../types';
 
 function readU16LE(data: Uint8Array, offset: number): number {
   return data[offset]! | (data[offset + 1]! << 8);

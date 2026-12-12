@@ -3,7 +3,7 @@
  *
  * Matches snes2asm/brr.py — standard SPC700 BRR (clamp + int16 wrap).
  */
-import { BRR_SAMPLE_RATE, WAV_EXPORT_SAMPLE_RATE } from '../constants.js';
+import { BRR_SAMPLE_RATE, WAV_EXPORT_SAMPLE_RATE } from '../constants';
 
 export interface BrrDecodeResult {
   pcm: Int16Array;

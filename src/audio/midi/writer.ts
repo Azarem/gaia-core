@@ -1,6 +1,6 @@
-import type { DecodedBgm, MidiTrackData } from '../types.js';
-import { MIDI_PPQN } from '../constants.js';
-import { buildMidiTracks } from './mapper.js';
+import type { DecodedBgm, MidiTrackData } from '../types';
+import { MIDI_PPQN } from '../constants';
+import { buildMidiTracks } from './mapper';
 
 function writeU32BE(value: number): Uint8Array {
   const buf = new Uint8Array(4);

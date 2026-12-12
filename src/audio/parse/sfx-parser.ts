@@ -3,9 +3,9 @@ import {
   SFX_FILE_HEADER_BYTES,
   sampleIdToMidiProgram,
   getSampleName,
-} from '../constants.js';
-import { brrByteOffsetToSampleIndex } from '../brr/decode.js';
-import type { SampleMeta } from '../types.js';
+} from '../constants';
+import { brrByteOffsetToSampleIndex } from '../brr/decode';
+import type { SampleMeta } from '../types';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 

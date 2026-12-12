@@ -4,7 +4,7 @@ import {
   instrumentPitch,
   SAMPLE_TABLE,
   SPC_FREQ_TABLE_C,
-} from '../constants.js';
+} from '../constants';
 
 /**
  * Compute the exact DSP pitch register value for a given instrument at C4.
@@ -25,12 +25,12 @@ function dspPitchAtC4(instPitch: number): number {
 import {
   decodeBrr,
   pcmToWav,
-} from '../brr/decode.js';
+} from '../brr/decode';
 import {
   extractBrrFromSfx,
   loopStartOffsetToSampleIndex,
   resolveSfxPath,
-} from '../parse/sfx-parser.js';
+} from '../parse/sfx-parser';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 

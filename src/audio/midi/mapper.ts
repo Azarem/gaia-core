@@ -7,20 +7,20 @@ import type {
   MidiTempoEvent,
   MidiTrackData,
   NspcEvent,
-} from '../types.js';
+} from '../types';
 import {
   getSampleName,
   nspcPanToMidi,
   nspcTuningToPitchBend,
   sampleIdToMidiProgram,
   SPC_SLOT_BASE,
-} from '../constants.js';
-import { slotToSampleId } from '../parse/sfx-parser.js';
+} from '../constants';
+import { slotToSampleId } from '../parse/sfx-parser';
 import {
   DEFAULT_TEMPO_BYTE,
   nspcTicksToMidiTicks,
   tempoByteToMicrosecondsPerQuarter,
-} from './tempo.js';
+} from './tempo';
 
 /**
  * Lead-in silence (in MIDI ticks) prepended before musical content.

@@ -1,4 +1,4 @@
-import { MIDI_PPQN, NSPC_TICKS_PER_QUARTER } from '../constants.js';
+import { MIDI_PPQN, NSPC_TICKS_PER_QUARTER } from '../constants';
 
 /**
  * N-SPC tempo byte → microseconds per quarter note.

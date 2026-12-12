@@ -398,14 +398,14 @@ export class DbRootUtils {
     writer.reportTransformWarnings();
   }
 
-  public static async rebuildAllContent(root: DbRoot, inPath: string[], outPath: string) 
+  public static async rebuildAllContent(root: DbRoot, inPath: string[], outPath: string, modules?: string[]) 
   : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array }> {
     var sourceFiles: ChunkFile[] = [];
 
     for(const path of inPath) sourceFiles = await this.applyFolder(root, path, sourceFiles);
 
     const romWriter = new RomWriter(root);
-    const outData = await romWriter.repack(sourceFiles);
+    const outData = await romWriter.repack(sourceFiles, modules);
     await saveFileAsBinary(outPath, outData.romData);
 
     return outData;
