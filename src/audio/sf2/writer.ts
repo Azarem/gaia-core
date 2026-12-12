@@ -1,5 +1,6 @@
 import {
   BRR_SAMPLE_RATE,
+  DSP_RATE_PERIODS,
   instrumentPitch,
   SAMPLE_TABLE,
   SPC_FREQ_TABLE_C,
@@ -50,81 +51,165 @@ export interface DecodedSample {
 }
 
 /*
- * SNES DSP ADSR → SF2 envelope conversion.
+ * SNES DSP ADSR → SF2 volume-envelope conversion.
  *
- * SF2 uses timecents (1200 × log₂(seconds)) for attack/decay/release.
- * 0 timecents = 1 second, 1200 = 2 seconds, -1200 = 0.5 seconds, etc.
+ * The S-DSP envelope is an 11-bit counter (0–2047) stepped at a rate-dependent
+ * period (see DSP_RATE_PERIODS):
+ *   attack   rate = 2·AR + 1   linear, +32 per step (+1024 at rate 31)
+ *   decay    rate = 2·DR + 16  exponential, env −= ((env − 1) >> 8) + 1
+ *   sustain  rate = SR         same exponential step, entered when env reaches (SL + 1)/8
+ *   release  fixed             −8 per sample (≈ 8 ms from full scale)
  *
- * SNES DSP attack rates (fullsnes documentation):
- *   Rate 15: ~0ms (instant), Rate 0: ~4.1s
- *   Formula: time ≈ 64 × (15 - rate + 1) / 1000 for rate > 0
+ * SF2 envelopes: attack is linear in amplitude (attackVolEnv, seconds);
+ * decay is linear in dB (decayVolEnv = time for a 100 dB fall) down to
+ * sustainVolEnv (centibels), where it holds until key-off.
  *
- * SNES DSP decay/sustain rates:
- *   Rate 0: infinite (no decay), Rate 31: ~1ms
- *   These use an exponential envelope.
+ * Instead of tabulating approximate times, the DSP envelope is simulated
+ * sample-exactly and the SF2 parameters are derived from the simulation:
+ *   • attack time is taken directly from the simulation;
+ *   • SR = 0: the decay stage ends in a flat sustain, which SF2 reproduces
+ *     exactly (decay time scaled to the simulated time to reach the sustain level);
+ *   • SR > 0: the DSP keeps fading after the sustain level, which SF2 cannot
+ *     express as a separate stage. The post-attack curve (in dB) is fitted with
+ *     one straight line: its intercept becomes initialAttenuation and its slope
+ *     the SF2 decay (sustain set to −100 dB).
  */
 
-/**
- * SNES DSP internal rate → approximate milliseconds for full envelope traversal.
- * Index = internal rate (0–31). Rate 0 = never, rate 31 = fastest.
- *
- * Field-to-internal-rate mapping:
- *   Attack field (0–15) → internal rate = field × 2 + 1  (range 1–31)
- *   Decay  field (0–7)  → internal rate = field × 2 + 16 (range 16–30)
- *   Sustain rate  (0–31) → internal rate directly
- */
-const RATE_TO_MS: readonly number[] = [
-  Infinity, 38000, 28000, 24000, 19000, 14000, 12000, 9400,
-  7100,     5900,  4700,  3500,  2900,  2400,  1800,  1500,
-  1200,      880,   740,   590,   440,   370,   290,   220,
-   180,      150,   110,    92,    74,    55,    37,    18,
-];
+const DSP_SAMPLE_RATE = 32000;
+const ENV_MAX = 0x7ff;
 
-/**
- * SNES DSP step interval (ticks at 32 kHz) per internal rate.
- * Attack is LINEAR: each step adds 32 to the 11-bit envelope (0→2047).
- * Full attack = 64 steps × step_interval / 32000 seconds.
- * (Rate 31 is special: adds 1024 per step, so only 2 steps.)
- *
- * Decay/sustain are EXPONENTIAL and take much longer for the same rate.
- * Do NOT use RATE_TO_MS for attack; it gives decay times.
- */
-const STEP_INTERVAL: readonly number[] = [
-  0, 2048, 1536, 1280, 1024, 768, 640, 512,
-  256, 192, 160, 128, 64, 48, 40, 32,
-  16, 12, 10, 8, 4, 3, 2, 2,
-  1, 1, 1, 1, 1, 1, 1, 1,
-];
+/** SF2 ranges: sustainVolEnv / initialAttenuation are limited to 1440 cB; minimum time is −12000 tc. */
+const MIN_TIMECENTS = -12000;
+const MAX_TIMECENTS = 8000;
+const SF2_SILENCE_CB = 1000;
 
-/** Attack field (0–15) → milliseconds (LINEAR envelope, 64 steps of +32). */
-function attackMs(field: number): number {
-  const rate = field * 2 + 1;
-  if (rate >= 31) return 0.06; // instant (2 steps of 1024)
-  return 64 * STEP_INTERVAL[rate]! / 32; // ms = 64 × interval / 32000 × 1000
+/** SF2 release time (≈ 10 ms; the DSP releases at −8/sample ≈ 8 ms from full scale). */
+const RELEASE_SECONDS = 0.01;
+
+/** Fit window: until the DSP envelope falls below this many dB, or this many seconds. */
+const FIT_FLOOR_DB = -60;
+const FIT_MAX_SECONDS = 4;
+
+interface SimulatedEnvelope {
+  /** Seconds until the attack stage reaches full scale. */
+  attackSeconds: number;
+  /** Seconds (after the attack) until the sustain level is reached. */
+  decaySeconds: number;
+  /** Sustain level below peak in dB (positive number). */
+  sustainDb: number;
+  /** Envelope level in dB (≤ 0) per 1/500 s, starting at the end of the attack. */
+  curveDb: number[];
 }
 
-/** Decay field (0–7) → milliseconds via internal rate = field × 2 + 16. */
-function decayMs(field: number): number {
-  return RATE_TO_MS[field * 2 + 16]!;
+function envelopeDb(env: number): number {
+  return env <= 0 ? -Infinity : 20 * Math.log10(env / ENV_MAX);
 }
 
-/** Sustain rate (0–31) → milliseconds (direct internal rate). */
-function sustainRateMs(field: number): number {
-  return RATE_TO_MS[field]!;
+function simulateEnvelope(adsr1: number, adsr2: number): SimulatedEnvelope {
+  const attackRate = (adsr1 & 0x0f) * 2 + 1;
+  const decayRate = ((adsr1 >> 4) & 7) * 2 + 16;
+  const sustainLevel = (adsr2 >> 5) & 7;
+  const sustainRate = adsr2 & 0x1f;
+
+  const period = (rate: number): number => DSP_RATE_PERIODS[rate]!;
+  const sustainBoundary = (sustainLevel + 1) * 0x100;
+
+  let env = 0;
+  let stage: 'attack' | 'decay' | 'sustain' = 'attack';
+  let attackEnd = 0;
+  let decayEnd = 0;
+  const curveDb: number[] = [];
+  const total = FIT_MAX_SECONDS * DSP_SAMPLE_RATE;
+  const curveStep = DSP_SAMPLE_RATE / 500;
+
+  for (let n = 0; n < total; n++) {
+    const rate = stage === 'attack' ? attackRate : stage === 'decay' ? decayRate : sustainRate;
+    const p = period(rate);
+    if (Number.isFinite(p) && n % p === 0) {
+      if (stage === 'attack') {
+        env += attackRate === 31 ? 1024 : 32;
+        if (env >= ENV_MAX) {
+          env = ENV_MAX;
+          stage = 'decay';
+          attackEnd = n;
+        }
+      } else {
+        env -= ((env - 1) >> 8) + 1;
+        if (env < 0) env = 0;
+        if (stage === 'decay' && env <= sustainBoundary) {
+          stage = 'sustain';
+          decayEnd = n;
+        }
+      }
+    }
+    if (stage !== 'attack' && (n - attackEnd) % curveStep === 0) {
+      curveDb.push(envelopeDb(env));
+      if (curveDb[curveDb.length - 1]! < FIT_FLOOR_DB) break;
+    }
+  }
+
+  return {
+    attackSeconds: attackEnd / DSP_SAMPLE_RATE,
+    decaySeconds: Math.max(0, decayEnd - attackEnd) / DSP_SAMPLE_RATE,
+    sustainDb: Math.max(0, -20 * Math.log10(Math.min(ENV_MAX, sustainBoundary) / ENV_MAX)),
+    curveDb,
+  };
 }
 
-function msToTimecents(ms: number): number {
-  if (ms <= 0 || !isFinite(ms)) return -32768; // instant / minimum
-  const seconds = ms / 1000;
-  return Math.round(1200 * Math.log2(seconds));
+function secondsToTimecents(seconds: number): number {
+  if (!(seconds > 0)) return MIN_TIMECENTS;
+  return Math.max(MIN_TIMECENTS, Math.min(MAX_TIMECENTS, Math.round(1200 * Math.log2(seconds))));
 }
 
-/** SNES sustain level (0-7) → SF2 sustainVolEnv in centibels of attenuation. */
-function snesSustainToCb(sustainLevel: number): number {
-  // SNES: 0 = 1/8 volume, 7 = 8/8 (full). SF2: 0 = no attenuation, 1000 = max.
-  if (sustainLevel >= 7) return 0;  // full sustain = no attenuation
-  const fraction = (sustainLevel + 1) / 8;
-  return Math.round(-200 * Math.log10(fraction)); // centibels
+function dbToCb(db: number): number {
+  return Math.max(0, Math.min(1440, Math.round(db * 10)));
+}
+
+/** SF2 instrument-zone generators (operator, amount) for an ADSR byte pair. */
+export function adsrToSf2Generators(adsr1: number, adsr2: number): Array<[number, number]> {
+  const gens: Array<[number, number]> = [];
+  const sim = simulateEnvelope(adsr1, adsr2);
+  const sustainRate = adsr2 & 0x1f;
+
+  // Gen 34: attackVolEnv
+  gens.push([34, secondsToTimecents(sim.attackSeconds)]);
+
+  if (sustainRate === 0) {
+    // Exact: decay to the sustain level, then hold.
+    if (sim.sustainDb > 0.05 && sim.decaySeconds > 0) {
+      const secondsPer100Db = (100 * sim.decaySeconds) / sim.sustainDb;
+      gens.push([36, secondsToTimecents(secondsPer100Db)]); // decayVolEnv
+    }
+    gens.push([37, dbToCb(sim.sustainDb)]); // sustainVolEnv
+  } else {
+    // Line fit of the post-attack dB curve: level(t) = −(A0 + s·t).
+    const pts = sim.curveDb.filter((v) => Number.isFinite(v));
+    const n = pts.length;
+    let sumT = 0;
+    let sumY = 0;
+    let sumTT = 0;
+    let sumTY = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / 500;
+      sumT += t;
+      sumY += pts[i]!;
+      sumTT += t * t;
+      sumTY += t * pts[i]!;
+    }
+    const denom = n * sumTT - sumT * sumT;
+    const slope = denom !== 0 ? (n * sumTY - sumT * sumY) / denom : -1; // dB/s (negative)
+    const intercept = (sumY - slope * sumT) / n; // dB at t = 0 (≤ 0 expected)
+    const fadeDbPerSecond = Math.max(0.5, -slope);
+    const startAttenuationDb = Math.max(0, Math.min(sim.sustainDb + 6, -intercept));
+
+    if (startAttenuationDb > 0.05) gens.push([48, dbToCb(startAttenuationDb)]); // initialAttenuation
+    gens.push([36, secondsToTimecents(100 / fadeDbPerSecond)]); // decayVolEnv
+    gens.push([37, SF2_SILENCE_CB]); // sustainVolEnv
+  }
+
+  // Gen 38: releaseVolEnv
+  gens.push([38, secondsToTimecents(RELEASE_SECONDS)]);
+  return gens;
 }
 
 const SF2_SAMPLE_PAD = 46;
@@ -342,77 +427,24 @@ export function buildSoundFont(samples: DecodedSample[]): Uint8Array {
       const shdrIdx = samples.indexOf(sample);
       const hasLoop = sample.loopStart > 0 && sample.loopStart < sample.pcm.length;
 
-      // ADSR envelope generators (from SNES DSP ADSR1/ADSR2 bytes)
-      const adsrMode = (sample.adsr1 >> 7) & 1;
-      if (adsrMode) {
-        const attackField = sample.adsr1 & 0x0f;
-        const decayField = (sample.adsr1 >> 4) & 7;
-        const sustainLevel = (sample.adsr2 >> 5) & 7;
-        const sustainRateField = sample.adsr2 & 0x1f;
-
-        // Gen 33: attackVolEnv (timecents)
-        const attackTc = msToTimecents(attackMs(attackField));
-        igen.push(concat(u16(33), i16(attackTc)));
-
-        /*
-         * Gen 35: decayVolEnv + Gen 36: sustainVolEnv
-         *
-         * SNES quirk: after the decay phase reaches the sustain level, the
-         * envelope continues to DECREASE at sustainRate while the key is held.
-         * SF2 has no sustain-phase fade — its sustain level is constant.
-         *
-         * Approximation strategy:
-         *   • If sustainRate > 0 (SNES envelope fades during sustain):
-         *     Merge the SNES decay + sustain phases into the SF2 decay phase.
-         *     Set SF2 sustain very low (960 cB ≈ silence) so the SF2 decay
-         *     covers the entire envelope trajectory from peak to near-zero.
-         *     The combined decay time = SNES decay time + sustain fade time.
-         *   • If sustainRate = 0 (infinite sustain, no fade):
-         *     Use the normal SNES decay time and sustain level as-is.
-         */
-        let decayTotalMs = decayMs(decayField);
-        let sustainCb = snesSustainToCb(sustainLevel);
-
-        if (sustainRateField > 0) {
-          const fadeMs = sustainRateMs(sustainRateField);
-          if (isFinite(fadeMs) && fadeMs > 0) {
-            // The sustain-phase fade halves amplitude every fadeMs ms.
-            // Time from sustain level to ~−96 dB silence needs many halvings.
-            // The sustain level fraction = (sustainLevel+1)/8.
-            // Additional halvings to reach 0.1% ≈ 10 halvings from full scale.
-            // From sustain level: halvings_needed = log2(sustainFraction / 0.001)
-            const sustainFraction = (sustainLevel + 1) / 8;
-            const halvingsNeeded = Math.max(1, Math.log2(sustainFraction / 0.001));
-            const sustainFadeMs = halvingsNeeded * fadeMs;
-            decayTotalMs += sustainFadeMs;
-          }
-          sustainCb = 960; // effectively silent — decay covers the full fade
-        }
-
-        const decTc = msToTimecents(decayTotalMs);
-        igen.push(concat(u16(35), i16(decTc)));
-        igen.push(concat(u16(36), i16(sustainCb)));
-
-        // Gen 38: releaseVolEnv
-        // SNES DSP release is FIXED: envelope decreases by 8 per sample at 32 kHz.
-        // From max (2047) to zero: 256 samples ≈ 8ms. ALL instruments release
-        // in ~8ms on real hardware. Use a short constant to match this behavior.
-        // A tiny minimum (10ms) avoids click artifacts in the SF2 player.
-        igen.push(concat(u16(38), i16(msToTimecents(10))));
-
-        igenIdx += 4;
+      // Volume envelope from the SNES DSP ADSR1/ADSR2 bytes (bit 7 of ADSR1 selects ADSR mode).
+      const zoneGens: Array<[number, number]> = [];
+      if ((sample.adsr1 & 0x80) !== 0) {
+        zoneGens.push(...adsrToSf2Generators(sample.adsr1, sample.adsr2));
       }
 
       // Gen 52: fineTune (cents) — use this instead of SHDR pitchCorrection
       // for maximum SF2 player compatibility (some players ignore SHDR correction).
       if (sample.pitchCorrection !== 0) {
-        igen.push(concat(u16(52), i16(sample.pitchCorrection)));
-        igenIdx += 1;
+        zoneGens.push([52, sample.pitchCorrection]);
       }
 
-      igen.push(concat(u16(54), i16(hasLoop ? 1 : 0))); // gen 54 = sampleModes (1=loop)
-      igen.push(concat(u16(53), i16(shdrIdx))); // gen 53 = sampleID (must be last in zone)
-      igenIdx += 2;
+      zoneGens.push([54, hasLoop ? 1 : 0]); // gen 54 = sampleModes (1=loop)
+      zoneGens.push([53, shdrIdx]); // gen 53 = sampleID (must be last in zone)
+      for (const [operator, amount] of zoneGens) {
+        igen.push(concat(u16(operator), i16(amount)));
+      }
+      igenIdx += zoneGens.length;
     }
   }
 

@@ -24,7 +24,6 @@ export interface SampleDirEntry {
 export type NspcEvent =
   | { kind: 'note'; pitch: number; midiNote: number; duration: number; gateTime: number; velocity: number }
   | { kind: 'rest'; duration: number }
-  | { kind: 'percussion'; note: number; duration: number; gateTime: number; velocity: number }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
   | { kind: 'mainVolume'; value: number }
@@ -33,7 +32,10 @@ export type NspcEvent =
   | { kind: 'tuning'; value: number }
   | { kind: 'vibrato'; delay: number; rate: number; depth: number }
   | { kind: 'vibratoOff' }
-  | { kind: 'echo'; enabled: number; volume: number; feedback: number }
+  /** $F5: voice bitmask (EON) plus echo volume left/right (EVOL). Applies to the whole song. */
+  | { kind: 'echo'; voiceMask: number; volumeLeft: number; volumeRight: number }
+  /** $F6: echo output off (EVOL = 0). */
+  | { kind: 'echoOff' }
   | { kind: 'end' };
 
 export interface NspcTrack {
@@ -81,7 +83,6 @@ export interface MidiNoteEvent {
   velocity: number;
   duration: number;
   channel: number;
-  isDrum: boolean;
 }
 
 export interface MidiControlEvent {

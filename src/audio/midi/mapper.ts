@@ -30,37 +30,69 @@ import {
 const LEAD_IN_TICKS = 960;
 
 interface ChannelState {
-  tempoByte: number;
   program: number;
   sampleId: number;
-  volume: number;
-  pan: number;
   currentSlot: number;
   pitchBend: number;
 }
 
+/** A value that changes at a MIDI tick (before the lead-in is added). */
+interface TimedValue {
+  tick: number;
+  value: number;
+}
+
+/** A change to the song-wide echo state ($F5 / $F6). */
+interface EchoChange {
+  tick: number;
+  /** EON voice bitmask (0 when echo is switched off). */
+  voiceMask: number;
+  /** Echo send level, 0–127. */
+  level: number;
+}
+
+/** Song-wide state that every channel shares in the engine. */
+interface GlobalTimeline {
+  tempos: MidiTempoEvent[];
+  /** `$E5` song volume changes, raw parameter byte. */
+  songVolume: TimedValue[];
+  echo: EchoChange[];
+}
+
+interface ChannelOutput {
+  notes: MidiNoteEvent[];
+  controls: MidiControlEvent[];
+  programs: MidiProgramEvent[];
+  pitchBends: MidiPitchBendEvent[];
+  /** `$ED` channel volume changes, raw parameter byte. */
+  channelVolume: TimedValue[];
+}
+
 /**
- * Map SPC channel volume (0–240) to MIDI CC7 (1–127).
+ * Song volume factor from the `$E5` parameter.
  *
- * The SNES DSP applies channel volume LINEARLY (amplitude ∝ vol/240).
- * FluidSynth's default CC7 modulator applies a LOGARITHMIC curve:
- *   attenuation_cB = 960 × (1 − CC7/127)
- *   amplitude      = 10^(−attenuation_cB / 200)
- *
- * A naïve linear mapping (CC7 = vol/240 × 127) preserves the ratio but
- * FluidSynth interprets it logarithmically, making quiet channels nearly
- * inaudible (e.g., SNES vol=25 → 10% amplitude, but linear CC7=13 →
- * FluidSynth amplitude 0.005%).
- *
- * The correct mapping inverts FluidSynth's curve so that the final
- * amplitude matches the SNES linear target:
- *   CC7 = 127 × (1 + (200/960) × log₁₀(vol/240))
+ * The engine stores `param − $1E` as the high byte of the song-volume word, so
+ * the usable range is `(param − 30) / 255`.
  */
-function scaleVolume(vol: number): number {
-  if (vol <= 0) return 1;
-  const linearAmp = vol / 240;
-  const cc7 = 127 * (1 + (200 / 960) * Math.log10(linearAmp));
-  return Math.max(1, Math.min(127, Math.round(cc7)));
+function songVolumeFactor(param: number): number {
+  return ((param - 0x1e) & 0xff) / 255;
+}
+
+/**
+ * Combined CC7 for a channel: channel volume × song volume.
+ *
+ * The DSP voice amplitude is `(trem × songVol × velocity × channelVol)²`, with
+ * every factor normalised to 0..1. General MIDI synths apply
+ * `(velocity/127)² × (CC7/127)²`, so the engine's linear factors map linearly
+ * onto MIDI values.
+ */
+function combinedVolumeToCc7(channelVolume: number, songFactor: number): number {
+  return Math.max(0, Math.min(127, Math.round(((127 * channelVolume) / 255) * songFactor)));
+}
+
+/** EVOL (signed ±127) pair → CC91 send level (0–127). */
+function echoLevel(left: number, right: number): number {
+  return Math.max(0, Math.min(127, Math.round((Math.abs(left) + Math.abs(right)) / 2)));
 }
 
 function processEvents(
@@ -68,11 +100,8 @@ function processEvents(
   channelIndex: number,
   state: ChannelState,
   decoded: DecodedBgm,
-  notes: MidiNoteEvent[],
-  controls: MidiControlEvent[],
-  programs: MidiProgramEvent[],
-  tempos: MidiTempoEvent[],
-  pitchBends: MidiPitchBendEvent[],
+  out: ChannelOutput,
+  globals: GlobalTimeline,
   startTick: number,
 ): number {
   let tick = startTick;
@@ -84,36 +113,22 @@ function processEvents(
 
     switch (ev.kind) {
       case 'tempo':
-        state.tempoByte = ev.value;
-        tempos.push({
+        globals.tempos.push({
           tick: midiTick,
           microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(ev.value),
         });
         break;
 
       case 'mainVolume':
-        state.volume = ev.value;
-        controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 7,
-          value: scaleVolume(ev.value),
-        });
+        globals.songVolume.push({ tick: midiTick, value: ev.value });
         break;
 
       case 'volume':
-        state.volume = ev.value;
-        controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 7,
-          value: scaleVolume(ev.value),
-        });
+        out.channelVolume.push({ tick: midiTick, value: ev.value });
         break;
 
       case 'pan':
-        state.pan = ev.value;
-        controls.push({
+        out.controls.push({
           tick: midiTick,
           channel: channelIndex,
           controller: 10,
@@ -123,7 +138,7 @@ function processEvents(
 
       case 'tuning':
         state.pitchBend = nspcTuningToPitchBend(ev.value);
-        pitchBends.push({
+        out.pitchBends.push({
           tick: midiTick,
           channel: channelIndex,
           value: state.pitchBend,
@@ -131,7 +146,7 @@ function processEvents(
         break;
 
       case 'vibrato':
-        controls.push({
+        out.controls.push({
           tick: midiTick,
           channel: channelIndex,
           controller: 1,
@@ -140,7 +155,7 @@ function processEvents(
         break;
 
       case 'vibratoOff':
-        controls.push({
+        out.controls.push({
           tick: midiTick,
           channel: channelIndex,
           controller: 1,
@@ -149,14 +164,15 @@ function processEvents(
         break;
 
       case 'echo':
-        controls.push({
+        globals.echo.push({
           tick: midiTick,
-          channel: channelIndex,
-          controller: 91,
-          value: ev.enabled !== 0
-            ? Math.min(127, Math.round((ev.volume / 255) * 127))
-            : 0,
+          voiceMask: ev.voiceMask,
+          level: echoLevel(ev.volumeLeft, ev.volumeRight),
         });
+        break;
+
+      case 'echoOff':
+        globals.echo.push({ tick: midiTick, voiceMask: 0, level: 0 });
         break;
 
       case 'setInstrument': {
@@ -165,7 +181,7 @@ function processEvents(
         if (sampleId !== undefined) {
           state.sampleId = sampleId;
           state.program = sampleIdToMidiProgram(sampleId);
-          programs.push({
+          out.programs.push({
             tick: midiTick,
             channel: channelIndex,
             program: state.program,
@@ -175,25 +191,12 @@ function processEvents(
       }
 
       case 'note':
-        notes.push({
+        out.notes.push({
           tick: midiTick,
           midiNote: ev.midiNote,
           velocity: ev.velocity,
           duration: nspcTicksToMidiTicks(ev.gateTime),
           channel: channelIndex,
-          isDrum: false,
-        });
-        tick += ev.duration;
-        break;
-
-      case 'percussion':
-        notes.push({
-          tick: midiTick,
-          midiNote: ev.note,
-          velocity: ev.velocity,
-          duration: nspcTicksToMidiTicks(ev.gateTime),
-          channel: channelIndex,
-          isDrum: true,
         });
         tick += ev.duration;
         break;
@@ -207,14 +210,64 @@ function processEvents(
   return tick;
 }
 
+/** Latest value at or before `tick` (list is in time order), or `fallback`. */
+function valueAt(changes: TimedValue[], tick: number, fallback: number): number {
+  let value = fallback;
+  for (const c of changes) {
+    if (c.tick > tick) break;
+    value = c.value;
+  }
+  return value;
+}
+
+function sortedByTick<T extends { tick: number }>(items: T[]): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.tick - b.item.tick || a.index - b.index)
+    .map((x) => x.item);
+}
+
+/** Emit CC7 whenever the channel volume or the song volume changes. */
+function buildVolumeControls(
+  channel: number,
+  channelVolume: TimedValue[],
+  songVolume: TimedValue[],
+): MidiControlEvent[] {
+  const chVol = sortedByTick(channelVolume);
+  const songVol = sortedByTick(songVolume);
+  const ticks = [...new Set([...chVol, ...songVol].map((c) => c.tick))].sort((a, b) => a - b);
+  const controls: MidiControlEvent[] = [];
+  let last = -1;
+  for (const tick of ticks) {
+    const ch = valueAt(chVol, tick, 255);
+    const songParam = valueAt(songVol, tick, -1);
+    const song = songParam < 0 ? 1 : songVolumeFactor(songParam);
+    const value = combinedVolumeToCc7(ch, song);
+    if (value === last) continue;
+    last = value;
+    controls.push({ tick, channel, controller: 7, value });
+  }
+  return controls;
+}
+
+/** Emit CC91 (reverb send) for a channel from the song-wide echo state. */
+function buildEchoControls(channel: number, echo: EchoChange[]): MidiControlEvent[] {
+  const controls: MidiControlEvent[] = [];
+  let last = -1;
+  for (const change of sortedByTick(echo)) {
+    const enabled = ((change.voiceMask >> channel) & 1) === 1;
+    const value = enabled ? change.level : 0;
+    if (value === last) continue;
+    last = value;
+    controls.push({ tick: change.tick, channel, controller: 91, value });
+  }
+  return controls;
+}
+
 export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
   const tracks: MidiTrackData[] = [];
-  const globalTempos: MidiTempoEvent[] = [
-    {
-      tick: 0,
-      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(DEFAULT_TEMPO_BYTE),
-    },
-  ];
+  const globals: GlobalTimeline = { tempos: [], songVolume: [], echo: [] };
+  const outputs = new Map<number, { out: ChannelOutput; state: ChannelState }>();
 
   for (let ch = 0; ch < 8; ch++) {
     const track = decoded.song.channels[ch]!;
@@ -222,83 +275,70 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     const hasLoop = track.loopEvents.some((e) => e.kind !== 'end');
     if (!hasIntro && !hasLoop) continue;
 
-    const notes: MidiNoteEvent[] = [];
-    const controls: MidiControlEvent[] = [];
-    const programs: MidiProgramEvent[] = [];
-    const tempos: MidiTempoEvent[] = [];
-    const pitchBends: MidiPitchBendEvent[] = [];
+    const out: ChannelOutput = {
+      notes: [],
+      controls: [],
+      programs: [],
+      pitchBends: [],
+      channelVolume: [],
+    };
 
     const defaultSampleId = decoded.sampleIds[0] ?? 0x0f;
     const state: ChannelState = {
-      tempoByte: DEFAULT_TEMPO_BYTE,
       program: sampleIdToMidiProgram(defaultSampleId),
       sampleId: defaultSampleId,
-      volume: 240,
-      pan: 10,
       currentSlot: SPC_SLOT_BASE,
       pitchBend: 8192,
     };
 
     let endTick = 0;
     if (hasIntro) {
-      endTick = processEvents(
-        track.introEvents,
-        ch,
-        state,
-        decoded,
-        notes,
-        controls,
-        programs,
-        tempos,
-        pitchBends,
-        0,
-      );
+      endTick = processEvents(track.introEvents, ch, state, decoded, out, globals, 0);
     }
-
     if (hasLoop) {
-      processEvents(
-        track.loopEvents,
-        ch,
-        state,
-        decoded,
-        notes,
-        controls,
-        programs,
-        tempos,
-        pitchBends,
-        endTick,
-      );
+      processEvents(track.loopEvents, ch, state, decoded, out, globals, endTick);
     }
 
     // Ensure every channel has at least one program change.
-    // If the intro/loop already set an instrument, this is unnecessary.
-    // If not, use the fallback default as the first program change.
-    if (programs.length === 0) {
-      programs.unshift({ tick: 0, channel: ch, program: state.program });
+    if (out.programs.length === 0) {
+      out.programs.unshift({ tick: 0, channel: ch, program: state.program });
     }
 
+    outputs.set(ch, { out, state });
+  }
+
+  const songVolumeChanges = globals.songVolume;
+  for (const [ch, { out, state }] of outputs) {
+    const controls = [
+      ...out.controls,
+      ...buildVolumeControls(ch, out.channelVolume, songVolumeChanges),
+      ...buildEchoControls(ch, globals.echo),
+    ];
+
+    const notes = out.notes;
     for (const n of notes) n.tick += LEAD_IN_TICKS;
     for (const c of controls) c.tick += LEAD_IN_TICKS;
-    for (const p of programs) p.tick += LEAD_IN_TICKS;
-    for (const b of pitchBends) b.tick += LEAD_IN_TICKS;
-    for (const t of tempos) t.tick += LEAD_IN_TICKS;
+    for (const p of out.programs) p.tick += LEAD_IN_TICKS;
+    for (const b of out.pitchBends) b.tick += LEAD_IN_TICKS;
 
-    if (tempos.length > 0) {
-      globalTempos.push(...tempos);
-    }
-
-    const sampleName = getSampleName(state.sampleId);
     tracks.push({
       channel: ch,
-      name: `Ch ${ch + 1}: ${sampleName}`,
+      name: `Ch ${ch + 1}: ${getSampleName(state.sampleId)}`,
       notes,
       controls,
-      programs,
+      programs: out.programs,
       tempos: [],
-      pitchBends,
+      pitchBends: out.pitchBends,
     });
   }
 
+  const globalTempos: MidiTempoEvent[] = [
+    {
+      tick: 0,
+      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(DEFAULT_TEMPO_BYTE),
+    },
+    ...globals.tempos.map((t) => ({ ...t, tick: t.tick + LEAD_IN_TICKS })),
+  ];
   globalTempos.sort((a, b) => a.tick - b.tick);
   const dedupedTempos: MidiTempoEvent[] = [];
   for (const t of globalTempos) {

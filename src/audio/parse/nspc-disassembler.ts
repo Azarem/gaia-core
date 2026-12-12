@@ -1,75 +1,54 @@
-import {
-  PERCUSSION_TO_GM_DRUM,
-  SPC_SLOT_BASE,
-  nspcPitchToMidi,
-} from '../constants.ts';
-import type { NspcEvent, NspcSong, NspcTrack } from '../types.ts';
+import { SPC_SLOT_BASE, nspcPitchToMidi } from '../constants.js';
+import type { NspcEvent, NspcSong, NspcTrack } from '../types.js';
 
 function readU16LE(data: Uint8Array, offset: number): number {
   return data[offset]! | (data[offset + 1]! << 8);
 }
 
-/** Velocity entries start at byte 8 of the 24-byte combined dur+vel table. */
+/**
+ * Bytes 0–7 of the 24-byte table at ARAM $1300 are gate fractions (indexed by
+ * `(DV >> 4) & 7`); bytes 8–23 are velocity values (indexed by `DV & 15`).
+ */
 const VELOCITY_TABLE_OFFSET = 8;
 
-/**
- * Map an SPC velocity table value (0–255) to MIDI velocity (1–127).
- *
- * The SNES uses LINEAR amplitude: output ∝ raw/255.
- * FluidSynth's default SF2 modulator applies a SQUARE LAW to MIDI velocity:
- *   amplitude ∝ (vel/127)²   (concave curve, 960 cB range)
- *
- * A naïve linear mapping (vel = raw×127/255) produces an effective amplitude
- * of (raw/255)² — the SQUARE of the intended value.  For moderate velocities
- * this makes notes 50–90% too quiet.
- *
- * Applying a square-root compensates for the synth's square law:
- *   vel = 127 × √(raw/255)   →   amp = (√(raw/255))² = raw/255   ✓
- */
-function lookupVelocity(velocityRate: number, velocityTable: Uint8Array): number {
-  const index = Math.min(VELOCITY_TABLE_OFFSET + velocityRate, velocityTable.length - 1);
-  const raw = velocityTable[index]!; // SPC value 0-255
-  return Math.max(1, Math.min(127, Math.round(127 * Math.sqrt(raw / 255))));
-}
+/** Engine power-on value of the gate fraction ($0F, "nearly legato"). */
+const DEFAULT_GATE_FRACTION = 0xfc;
+
+/** Fallback raw velocity before the song has selected one. */
+const DEFAULT_VELOCITY_RAW = 0xa0;
 
 /**
- * Look up the gate fraction from the duration portion of the 24-byte table.
- * The SPC engine uses: gate_ticks = max(1, (multiplier × gate_fraction) >> 8).
- * Duration class 0 → staccato (~20%), class 7 → nearly legato (~98%).
+ * Raw velocity (0–255) → MIDI velocity (1–127), LINEAR.
+ *
+ * The DSP voice volume is `(trem × songVol × velocity × channelVol)²`-shaped:
+ * every factor is normalised to 0..1 and the product is squared once by the
+ * voice-volume stage. MIDI/SF2 synths apply `(vel/127)²` on their own, so a
+ * linear raw→MIDI mapping reproduces the engine curve exactly.
  */
-function lookupGateFraction(durationClass: number, velocityTable: Uint8Array): number {
-  const index = Math.min(durationClass, 7);
+function toMidiVelocity(raw: number): number {
+  return Math.max(1, Math.min(127, Math.round((127 * raw) / 255)));
+}
+
+function lookupVelocityRaw(velocityIndex: number, velocityTable: Uint8Array): number {
+  const index = Math.min(VELOCITY_TABLE_OFFSET + velocityIndex, velocityTable.length - 1);
   return velocityTable[index]!;
 }
 
-function isNoteOrCommand(byte: number): boolean {
-  return (
-    byte === 0x00 ||
-    byte === 0xc8 ||
-    byte === 0xc9 ||
-    (byte >= 0xca && byte <= 0xdf) ||
-    (byte >= 0x80 && byte <= 0xc7) ||
-    byte >= 0xe0
-  );
+function lookupGateFraction(gateIndex: number, velocityTable: Uint8Array): number {
+  return velocityTable[Math.min(gateIndex, VELOCITY_TABLE_OFFSET - 1)]!;
 }
 
-function readOptionalVelocityParam(
-  data: Uint8Array,
-  offset: number,
-  velocityTable: Uint8Array,
-): { velocity: number | null; durationClass: number | null; consumed: number } {
-  if (offset >= data.length) return { velocity: null, durationClass: null, consumed: 0 };
-  const next = data[offset]!;
-  if (next >= 0x80 || isNoteOrCommand(next)) {
-    return { velocity: null, durationClass: null, consumed: 0 };
-  }
-  const velocityRate = next & 0x0f;
-  const durationClass = (next >> 4) & 0x07;
-  return {
-    velocity: lookupVelocity(velocityRate, velocityTable),
-    durationClass,
-    consumed: 1,
-  };
+/**
+ * Ticks a note keeps its key on for one duration segment.
+ *
+ * Engine behaviour (sub_0c72): the gate counter is `max(1, (dur × gateFraction) >> 8)`.
+ * The voice is also keyed off two ticks before the segment ends (when the
+ * remaining-tick counter reaches 2), whichever comes first. Segments with
+ * a duration below 3 never reach that check and simply run to their end.
+ */
+function keyOnTicks(duration: number, gateFraction: number): number {
+  const gate = Math.max(1, (duration * gateFraction) >> 8);
+  return duration >= 3 ? Math.min(gate, duration - 2) : Math.min(gate, duration);
 }
 
 /**
@@ -79,19 +58,32 @@ function readOptionalVelocityParam(
 export interface TrackDisasmState {
   currentDuration: number;
   currentGateFraction: number;
-  currentVelocity: number | null;
-  channelVolume: number;
+  /** Raw 0–255 velocity table value, or null until the song selects one. */
+  currentVelocityRaw: number | null;
+  /** Per-channel transpose ($EA, ARAM $02F0+X), in semitones. */
   channelTranspose: number;
+  /** Percussion instrument base ($FA, ARAM $5F). */
+  percussionBase: number;
+}
+
+/** State shared by all channels of a song. */
+export interface SharedSongState {
+  /** Global transpose ($E9, ARAM $50), in semitones. */
+  globalTranspose: number;
 }
 
 function defaultTrackState(): TrackDisasmState {
   return {
     currentDuration: 48,
-    currentGateFraction: 0xfc, // nearly legato (class 7)
-    currentVelocity: null,
-    channelVolume: 240,
+    currentGateFraction: DEFAULT_GATE_FRACTION,
+    currentVelocityRaw: null,
     channelTranspose: 0,
+    percussionBase: 0,
   };
+}
+
+function toSigned8(value: number): number {
+  return value > 127 ? value - 256 : value;
 }
 
 export function disassembleTrack(
@@ -100,88 +92,96 @@ export function disassembleTrack(
   trackAddr: number,
   velocityTable: Uint8Array,
   initialState?: TrackDisasmState,
-): { events: NspcEvent[]; finalState: TrackDisasmState } {
+  shared: SharedSongState = { globalTranspose: 0 },
+  maxTicks?: number,
+): { events: NspcEvent[]; finalState: TrackDisasmState; ticks: number } {
   const events: NspcEvent[] = [];
+  const st: TrackDisasmState = initialState ? { ...initialState } : defaultTrackState();
   let offset = trackAddr - baseAddr;
-
-  const st = initialState ? { ...initialState } : defaultTrackState();
+  let ticks = 0;
 
   if (offset < 0 || offset >= data.length) {
-    return { events, finalState: st };
+    return { events, finalState: st, ticks };
   }
 
-  let { currentDuration, currentGateFraction, currentVelocity, channelVolume, channelTranspose } = st;
+  /** Most recent sounding note that a following tie ($C8) may extend. */
+  const tie: { target: Extract<NspcEvent, { kind: 'note' }> | null } = { target: null };
+
+  const emitNote = (pitchByte: number): void => {
+    const note: Extract<NspcEvent, { kind: 'note' }> = {
+      kind: 'note',
+      pitch: pitchByte,
+      midiNote: nspcPitchToMidi(pitchByte) + st.channelTranspose + shared.globalTranspose,
+      duration: st.currentDuration,
+      gateTime: keyOnTicks(st.currentDuration, st.currentGateFraction),
+      velocity: toMidiVelocity(st.currentVelocityRaw ?? DEFAULT_VELOCITY_RAW),
+    };
+    events.push(note);
+    tie.target = note;
+    ticks += st.currentDuration;
+  };
 
   while (offset < data.length) {
+    if (maxTicks !== undefined && ticks >= maxTicks) break;
     const byte = data[offset]!;
 
+    // $00 ends the track (subroutine returns are only used by the unused $EF).
     if (byte === 0x00) {
       events.push({ kind: 'end' });
       break;
     }
 
-    if (byte >= 0x01 && byte <= 0x7f) {
-      currentDuration = byte;
-      const param = readOptionalVelocityParam(data, offset + 1, velocityTable);
-      if (param.velocity !== null) {
-        currentVelocity = param.velocity;
+    // Duration, optionally followed by a DV byte. The engine consumes ANY
+    // following byte below $80 (including $00) as the DV byte.
+    if (byte <= 0x7f) {
+      st.currentDuration = byte;
+      offset += 1;
+      if (offset < data.length && data[offset]! < 0x80) {
+        const dv = data[offset]!;
+        st.currentGateFraction = lookupGateFraction((dv >> 4) & 0x07, velocityTable);
+        st.currentVelocityRaw = lookupVelocityRaw(dv & 0x0f, velocityTable);
+        offset += 1;
       }
-      if (param.durationClass !== null) {
-        currentGateFraction = lookupGateFraction(param.durationClass, velocityTable);
-      }
-      offset += 1 + param.consumed;
       continue;
     }
 
-    if (byte >= 0x80 && byte <= 0xc7) {
-      const midiNote = nspcPitchToMidi(byte) + channelTranspose;
-      const velocity =
-        currentVelocity ?? Math.max(1, Math.round((channelVolume / 240) * 100));
-      const gateTime = Math.max(1, (currentDuration * currentGateFraction) >> 8);
-      events.push({
-        kind: 'note',
-        pitch: byte,
-        midiNote,
-        duration: currentDuration,
-        gateTime,
-        velocity,
-      });
+    if (byte <= 0xc7) {
+      emitNote(byte);
       offset += 1;
       continue;
     }
 
     if (byte === 0xc8) {
-      for (let i = events.length - 1; i >= 0; i--) {
-        const prev = events[i]!;
-        if (prev.kind === 'note' || prev.kind === 'percussion') {
-          prev.duration += currentDuration;
-          prev.gateTime += Math.max(1, (currentDuration * currentGateFraction) >> 8);
-          break;
-        }
-        if (prev.kind === 'rest') break;
+      // Tie: extends the previous note. The key-off position is that of the
+      // LAST segment, so total sounding time = earlier segments + this gate.
+      if (tie.target) {
+        tie.target.gateTime =
+          tie.target.duration + keyOnTicks(st.currentDuration, st.currentGateFraction);
+        tie.target.duration += st.currentDuration;
+      } else {
+        // Nothing sounding to extend (after a rest or at a pattern start).
+        events.push({ kind: 'rest', duration: st.currentDuration });
       }
+      ticks += st.currentDuration;
       offset += 1;
       continue;
     }
 
     if (byte === 0xc9) {
-      events.push({ kind: 'rest', duration: currentDuration });
+      events.push({ kind: 'rest', duration: st.currentDuration });
+      tie.target = null;
+      ticks += st.currentDuration;
       offset += 1;
       continue;
     }
 
-    if (byte >= 0xca && byte <= 0xdf) {
-      const drumNote = PERCUSSION_TO_GM_DRUM[byte] ?? byte;
-      const velocity =
-        currentVelocity ?? Math.max(1, Math.round((channelVolume / 240) * 100));
-      const gateTime = Math.max(1, (currentDuration * currentGateFraction) >> 8);
+    if (byte <= 0xdf) {
+      // Percussion: select instrument (byte − $CA + percussion base), play fixed note $A4.
       events.push({
-        kind: 'percussion',
-        note: drumNote,
-        duration: currentDuration,
-        gateTime,
-        velocity,
+        kind: 'setInstrument',
+        slot: SPC_SLOT_BASE + (byte - 0xca) + st.percussionBase,
       });
+      emitNote(0xa4);
       offset += 1;
       continue;
     }
@@ -195,7 +195,7 @@ export function disassembleTrack(
         events.push({ kind: 'pan', value: data[offset + 1]! & 0x1f });
         offset += 2;
         break;
-      case 0xe2: // pan fade (speed, target)
+      case 0xe2: // pan slide (time, target)
         offset += 3;
         break;
       case 0xe3:
@@ -211,56 +211,51 @@ export function disassembleTrack(
         events.push({ kind: 'vibratoOff' });
         offset += 1;
         break;
-      case 0xe5:
+      case 0xe5: // song (main) volume
         events.push({ kind: 'mainVolume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xe6:
+      case 0xe6: // song volume slide (time, target)
         offset += 3;
         break;
       case 0xe7:
         events.push({ kind: 'tempo', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xe8: // tempo fade (duration, target)
+      case 0xe8: // tempo slide (time, target)
         offset += 3;
         break;
-      case 0xe9: { // global transpose — applies to all channels
-        const val = data[offset + 1]!;
-        channelTranspose = val > 127 ? val - 256 : val;
+      case 0xe9: // global transpose ($50) — shared by all channels
+        shared.globalTranspose = toSigned8(data[offset + 1]!);
         offset += 2;
         break;
-      }
-      case 0xea: { // per-voice transpose — shifts subsequent note pitches
-        const val = data[offset + 1]!;
-        channelTranspose = val > 127 ? val - 256 : val;
+      case 0xea: // per-channel transpose ($02F0+X)
+        st.channelTranspose = toSigned8(data[offset + 1]!);
         offset += 2;
         break;
-      }
-      case 0xeb: // tremolo (delay, rate, depth) — 3 params
+      case 0xeb: // tremolo on (delay, rate, depth)
         offset += 4;
         break;
-      case 0xec: // ADSR attack rate override — 0 params (only pre-read byte)
+      case 0xec: // tremolo off
         offset += 1;
         break;
       case 0xed:
-        channelVolume = data[offset + 1]!;
-        events.push({ kind: 'volume', value: channelVolume });
+        events.push({ kind: 'volume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xee:
+      case 0xee: // channel volume slide (time, target)
         offset += 3;
         break;
-      case 0xef: // subcommand (sub, p1, p2) — 3 params
+      case 0xef: // call subroutine (addr lo, addr hi, count) — unused by every song
         offset += 4;
         break;
-      case 0xf0: // amplitude modulation on
+      case 0xf0: // vibrato fade-in
         offset += 2;
         break;
-      case 0xf1: // ADSR override (adsr1, adsr2, gain) — 3 params
+      case 0xf1: // pitch envelope to (delay, length, semitones)
         offset += 4;
         break;
-      case 0xf2: // pitch envelope (delay, speed, depth) — 3 params
+      case 0xf2: // pitch envelope from (delay, length, semitones)
         offset += 4;
         break;
       case 0xf3: // pitch envelope off
@@ -273,40 +268,36 @@ export function disassembleTrack(
       case 0xf5:
         events.push({
           kind: 'echo',
-          enabled: data[offset + 1]!,
-          volume: data[offset + 2]!,
-          feedback: data[offset + 3]!,
+          voiceMask: data[offset + 1]!,
+          volumeLeft: toSigned8(data[offset + 2]!),
+          volumeRight: toSigned8(data[offset + 3]!),
         });
         offset += 4;
         break;
-      case 0xf6: // echo off — 0 params
+      case 0xf6:
+        events.push({ kind: 'echoOff' });
         offset += 1;
         break;
-      case 0xf7: // echo FIR filter coefficients
+      case 0xf7: // echo parameters (delay, feedback, FIR set)
         offset += 4;
         break;
-      case 0xf8: // subroutine call (addr_lo, addr_hi, count) — 3 params
+      case 0xf8: // echo volume slide (time, left, right)
         offset += 4;
         break;
-      case 0xf9: // loop/return (addr_lo, addr_hi, count) — 3 params
+      case 0xf9: // pitch slide (delay, length, target note)
         offset += 4;
         break;
       case 0xfa:
+        st.percussionBase = data[offset + 1]!;
         offset += 2;
         break;
-      case 0xfb: // UNUSED in IoG engine — 0 params
+      case 0xfb:
+      case 0xfc:
+      case 0xfd:
+      case 0xfe: // unused in the IoG engine — 0 params
         offset += 1;
         break;
-      case 0xfc: // UNUSED in IoG engine — 0 params
-        offset += 1;
-        break;
-      case 0xfd: // UNUSED in IoG engine — 0 params
-        offset += 1;
-        break;
-      case 0xfe: // UNUSED in IoG engine — 0 params
-        offset += 1;
-        break;
-      case 0xff:
+      case 0xff: // set ADSR (1 param)
         offset += 2;
         break;
       default:
@@ -318,41 +309,37 @@ export function disassembleTrack(
     }
   }
 
-  return {
-    events,
-    finalState: {
-      currentDuration,
-      currentGateFraction,
-      currentVelocity,
-      channelVolume,
-      channelTranspose,
-    },
-  };
+  return { events, finalState: st, ticks };
 }
 
-/**
- * Compute total ticks (note/rest/percussion durations) in an event list.
- */
-function totalTicks(events: NspcEvent[]): number {
-  let t = 0;
-  for (const ev of events) {
-    if (ev.kind === 'note' || ev.kind === 'rest' || ev.kind === 'percussion') {
-      t += ev.duration;
+/** Shorten the event list so it spans exactly `limit` ticks (drops events past the cut). */
+function trimToTicks(events: NspcEvent[], limit: number): void {
+  let acc = 0;
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i]!;
+    if (ev.kind !== 'note' && ev.kind !== 'rest') continue;
+    if (acc >= limit) {
+      events.length = i;
+      return;
     }
+    if (acc + ev.duration > limit) {
+      ev.duration = limit - acc;
+      if (ev.kind === 'note') ev.gateTime = Math.min(ev.gateTime, ev.duration);
+    }
+    acc += ev.duration;
   }
-  return t;
 }
 
 /**
  * Disassemble a sequence of patterns for all 8 channels.
  *
- * The N-SPC engine plays patterns sequentially from the phrase list.
- * All 8 channels within a pattern play SIMULTANEOUSLY. When the longest
- * channel finishes, ALL channels advance to the next pattern together.
+ * The engine plays the patterns in order; every channel of a pattern runs
+ * simultaneously, and the pattern ends as soon as the FIRST active channel
+ * reaches its $00 terminator — longer channels are cut off, they are not
+ * waited for.
  *
- * This function handles:
- * - Pattern-boundary synchronization (padding shorter channels with rests)
- * - State persistence across patterns (transpose, duration, velocity, etc.)
+ * State (duration, gate, velocity, transposes, percussion base) persists
+ * across patterns.
  */
 function disassemblePatternSequence(
   patternAddrs: number[],
@@ -360,42 +347,42 @@ function disassemblePatternSequence(
   baseAddr: number,
   velocityTable: Uint8Array,
   initialStates: TrackDisasmState[],
+  shared: SharedSongState,
 ): { channelEvents: NspcEvent[][]; finalStates: TrackDisasmState[] } {
   const channelEvents: NspcEvent[][] = Array.from({ length: 8 }, () => []);
-  const states = initialStates.map(s => ({ ...s }));
+  const states = initialStates.map((s) => ({ ...s }));
 
   for (const patternAddr of patternAddrs) {
     const patternOff = patternAddr - baseAddr;
+    if (patternOff < 0 || patternOff + 16 > sequenceData.length) continue;
 
-    let maxPatternTicks = 0;
-    const results: Array<{
-      events: NspcEvent[];
-      finalState: TrackDisasmState;
-      ticks: number;
-    }> = [];
+    const ptrs = Array.from({ length: 8 }, (_, ch) => readU16LE(sequenceData, patternOff + ch * 2));
 
+    // Probe pass: how long does each active channel run?
+    const probeShared = { ...shared };
+    let cut = Infinity;
     for (let ch = 0; ch < 8; ch++) {
-      const chPtr = readU16LE(sequenceData, patternOff + ch * 2);
-      if (!chPtr) {
-        results.push({ events: [], finalState: states[ch]!, ticks: 0 });
+      if (!ptrs[ch]) continue;
+      const probe = disassembleTrack(
+        sequenceData, baseAddr, ptrs[ch]!, velocityTable, states[ch], probeShared,
+      );
+      cut = Math.min(cut, probe.ticks);
+    }
+    if (cut === Infinity) continue;
+
+    // Real pass, stopping every channel at the first channel's end.
+    for (let ch = 0; ch < 8; ch++) {
+      const out = channelEvents[ch]!;
+      if (!ptrs[ch]) {
+        if (cut > 0) out.push({ kind: 'rest', duration: cut });
         continue;
       }
-      const result = disassembleTrack(
-        sequenceData, baseAddr, chPtr, velocityTable, states[ch],
+      const r = disassembleTrack(
+        sequenceData, baseAddr, ptrs[ch]!, velocityTable, states[ch], shared, cut,
       );
-      const ticks = totalTicks(result.events);
-      results.push({ ...result, ticks });
-      maxPatternTicks = Math.max(maxPatternTicks, ticks);
-    }
-
-    for (let ch = 0; ch < 8; ch++) {
-      const r = results[ch]!;
+      trimToTicks(r.events, cut);
       for (const ev of r.events) {
-        if (ev.kind !== 'end') channelEvents[ch]!.push(ev);
-      }
-      const pad = maxPatternTicks - r.ticks;
-      if (pad > 0) {
-        channelEvents[ch]!.push({ kind: 'rest', duration: pad });
+        if (ev.kind !== 'end') out.push(ev);
       }
       states[ch] = r.finalState;
     }
@@ -404,10 +391,84 @@ function disassemblePatternSequence(
   return { channelEvents, finalStates: states };
 }
 
+interface PhrasePlay {
+  /** Pattern address (ARAM). */
+  addr: number;
+  /** Offset of the phrase-list word that selected it. */
+  listOffset: number;
+}
+
+interface PhraseWalk {
+  plays: PhrasePlay[];
+  /** Index into `plays` where the endless loop begins, or -1 when the song ends. */
+  loopStart: number;
+  /** ARAM address the endless-loop command jumps to (0 when the song ends). */
+  loopTarget: number;
+}
+
+/** Count that the engine treats as an endless loop (255 passes ≈ forever). */
+const ENDLESS_REPEAT = 0xff;
+const MAX_PATTERN_PLAYS = 4096;
+
+/**
+ * Walk the phrase list exactly as the engine does (ARAM $0744–$0780).
+ *
+ *   word ≥ $0100   pattern address — play it
+ *   $0000          end of song
+ *   $00nn + addr   repeat command: the first time it is met the counter is
+ *                  loaded with nn, then each pass decrements it and jumps to
+ *                  `addr` while it is non-zero (nn+1 passes of the body).
+ *                  nn = $FF is the endless song loop.
+ */
+function walkPhraseList(sequenceData: Uint8Array, baseAddr: number, phraseListAddr: number): PhraseWalk {
+  const plays: PhrasePlay[] = [];
+  let pos = phraseListAddr - baseAddr;
+  let counter = 0;
+  let steps = 0;
+
+  while (pos >= 0 && pos + 1 < sequenceData.length && plays.length < MAX_PATTERN_PLAYS && steps++ < 100000) {
+    const word = readU16LE(sequenceData, pos);
+    const wordOffset = pos;
+    pos += 2;
+
+    if (word === 0) break;
+
+    if (word >= 0x100) {
+      plays.push({ addr: word, listOffset: wordOffset });
+      continue;
+    }
+
+    if (pos + 1 >= sequenceData.length) break;
+    const target = readU16LE(sequenceData, pos);
+    pos += 2;
+
+    if (word === ENDLESS_REPEAT) {
+      const loopStart = plays.findIndex((p) => p.listOffset >= target - baseAddr);
+      return { plays, loopStart, loopTarget: target };
+    }
+
+    counter = (counter - 1) & 0xff;
+    if (counter & 0x80) counter = word;
+    if (counter !== 0) pos = target - baseAddr;
+  }
+
+  return { plays, loopStart: -1, loopTarget: 0 };
+}
+
 function emptyTrack(): NspcTrack {
   return { introEvents: [], loopEvents: [], introPtr: 0, loopPtr: 0 };
 }
 
+/**
+ * Disassemble a song.
+ *
+ *   songBase + 0:  u16 pointer to the phrase list
+ *   pattern:       8 × u16 channel pointers (0 = channel unused in this pattern)
+ *
+ * Patterns before the endless-loop target form the intro; patterns from the
+ * loop target to the loop command form the loop body. Songs without an
+ * endless loop (jingles) play once and have no loop body.
+ */
 export function disassembleSong(
   sequenceData: Uint8Array,
   baseAddr: number,
@@ -415,129 +476,50 @@ export function disassembleSong(
   headerType: NspcSong['headerType'],
 ): NspcSong {
   const channels: NspcTrack[] = Array.from({ length: 8 }, emptyTrack);
-  let loopJumpAddr = baseAddr + 4;
+  const phraseListAddr = readU16LE(sequenceData, 0);
+  const walk = walkPhraseList(sequenceData, baseAddr, phraseListAddr);
 
-  if (headerType === 'minimal') {
-    const phraseListOff = readU16LE(sequenceData, 0) - baseAddr;
-    const patternAddr = readU16LE(sequenceData, phraseListOff);
-    const patternOff = patternAddr - baseAddr;
+  const introAddrs = walk.plays
+    .slice(0, walk.loopStart >= 0 ? walk.loopStart : walk.plays.length)
+    .map((p) => p.addr);
+  const loopAddrs = walk.loopStart >= 0 ? walk.plays.slice(walk.loopStart).map((p) => p.addr) : [];
 
-    for (let ch = 0; ch < 8; ch++) {
-      const chPtr = readU16LE(sequenceData, patternOff + ch * 2);
-      if (chPtr === 0) continue;
-      const { events } = disassembleTrack(sequenceData, baseAddr, chPtr, velocityTable);
-      channels[ch] = {
-        introPtr: chPtr,
-        loopPtr: chPtr,
-        introEvents: events,
-        loopEvents: events,
-      };
-    }
-    return { baseAddr, headerType, channels, loopJumpAddr: patternAddr, sequenceData };
-  }
-
-  /*
-   * Standard / extended N-SPC phrase-list structure:
-   *
-   *   songBase + 0:   u16 pointer to phrase list
-   *   phrase list:    [u16 patternAddr]... [u16 0x00FF] [u16 loopTarget] [u16 0x0000]
-   *   each pattern:   8 × u16 channel pointers (16 bytes)
-   *
-   * The phrase list defines all patterns played in order. The 0x00FF marker
-   * indicates the loop point — when reached, playback jumps back to the
-   * phrase list entry at loopTarget. Patterns BEFORE the loop target are
-   * played only once (intro); patterns from the loop target onward repeat.
-   *
-   * Example (awakening_the_wind):
-   *   [P0] [P1] [P2] [P2] [P3] [0x00FF → P1]
-   *   Intro: P0 (setup, played once)
-   *   Loop:  P1, P2, P2, P3 (repeating)
-   */
-  const phraseListOff = readU16LE(sequenceData, 0) - baseAddr;
-
-  // Walk the phrase list to collect all pattern addresses
-  const phraseEntries: { offset: number; addr: number }[] = [];
-  let loopTargetDataOff = -1;
-  let off = phraseListOff;
-  while (off >= 0 && off < sequenceData.length - 1) {
-    const entry = readU16LE(sequenceData, off);
-    if (entry === 0x0000) break;
-    if (entry === 0x00ff) {
-      const target = readU16LE(sequenceData, off + 2);
-      loopTargetDataOff = target - baseAddr;
-      loopJumpAddr = target;
-      break;
-    }
-    phraseEntries.push({ offset: off, addr: entry });
-    off += 2;
-  }
-
-  // Split phrase entries into intro group and loop group.
-  // The loop target is a phrase-list ARAM address — entries at or after that
-  // offset are the loop body; entries before it are intro-only.
-  const introPatternAddrs: number[] = [];
-  const loopPatternAddrs: number[] = [];
-  let inLoop = false;
-
-  for (const entry of phraseEntries) {
-    if (loopTargetDataOff >= 0 && entry.offset === loopTargetDataOff) {
-      inLoop = true;
-    }
-    if (inLoop) {
-      loopPatternAddrs.push(entry.addr);
-    } else {
-      introPatternAddrs.push(entry.addr);
-    }
-  }
-
-  // If no loop marker found, treat all patterns as intro (play-once song)
-  // No loop patterns in this case.
-
+  const shared: SharedSongState = { globalTranspose: 0 };
   const defaultStates = Array.from({ length: 8 }, () => defaultTrackState());
 
-  // Disassemble intro patterns (played once)
   const introResult = disassemblePatternSequence(
-    introPatternAddrs, sequenceData, baseAddr, velocityTable, defaultStates,
+    introAddrs, sequenceData, baseAddr, velocityTable, defaultStates, shared,
   );
-
-  // Disassemble loop patterns (repeating), starting from intro's final state
   const loopResult = disassemblePatternSequence(
-    loopPatternAddrs, sequenceData, baseAddr, velocityTable, introResult.finalStates,
+    loopAddrs, sequenceData, baseAddr, velocityTable, introResult.finalStates, shared,
   );
 
-  // Build per-channel tracks
+  const firstPtr = (addrs: number[], ch: number): number =>
+    addrs.length > 0 ? readU16LE(sequenceData, addrs[0]! - baseAddr + ch * 2) : 0;
+
   for (let ch = 0; ch < 8; ch++) {
-    const introEvs = introResult.channelEvents[ch]!;
-    const loopEvs = loopResult.channelEvents[ch]!;
-
-    // Use the first pattern's channel pointer as introPtr/loopPtr (metadata)
-    let introPtr = 0;
-    if (introPatternAddrs.length > 0) {
-      const firstIntroOff = introPatternAddrs[0]! - baseAddr;
-      introPtr = readU16LE(sequenceData, firstIntroOff + ch * 2);
-    }
-    let loopPtr = 0;
-    if (loopPatternAddrs.length > 0) {
-      const firstLoopOff = loopPatternAddrs[0]! - baseAddr;
-      loopPtr = readU16LE(sequenceData, firstLoopOff + ch * 2);
-    }
-
     channels[ch] = {
-      introPtr,
-      loopPtr,
-      introEvents: introEvs,
-      loopEvents: loopEvs,
+      introPtr: firstPtr(introAddrs, ch),
+      loopPtr: firstPtr(loopAddrs, ch),
+      introEvents: introResult.channelEvents[ch]!,
+      loopEvents: loopResult.channelEvents[ch]!,
     };
   }
 
-  return { baseAddr, headerType, channels, loopJumpAddr, sequenceData };
+  return {
+    baseAddr,
+    headerType,
+    channels,
+    loopJumpAddr: walk.loopTarget,
+    sequenceData,
+  };
 }
 
 export function countNoteEvents(song: NspcSong): number {
   let count = 0;
   for (const ch of song.channels) {
     for (const ev of [...ch.introEvents, ...ch.loopEvents]) {
-      if (ev.kind === 'note' || ev.kind === 'percussion') count += 1;
+      if (ev.kind === 'note') count += 1;
     }
   }
   return count;

@@ -1,6 +1,6 @@
-import type { DecodedBgm, MidiTrackData } from '../types.ts';
-import { MIDI_PPQN } from '../constants.ts';
-import { buildMidiTracks } from './mapper.ts';
+import type { DecodedBgm, MidiTrackData } from '../types.js';
+import { MIDI_PPQN } from '../constants.js';
+import { buildMidiTracks } from './mapper.js';
 
 function writeU32BE(value: number): Uint8Array {
   const buf = new Uint8Array(4);
@@ -63,8 +63,7 @@ function buildTrackEvents(track: MidiTrackData): TimedEvent[] {
     });
   }
 
-  const usesDrums = track.notes.some((n) => n.isDrum);
-  const midiChannel = track.channel === -1 ? 0 : usesDrums ? 9 : track.channel;
+  const midiChannel = track.channel === -1 ? 0 : track.channel;
 
   // Set pitch bend sensitivity to ±2 semitones (GM standard) via RPN 0,0.
   // This ensures all SF2 players interpret our N-SPC tuning pitch bends correctly.
@@ -84,7 +83,7 @@ function buildTrackEvents(track: MidiTrackData): TimedEvent[] {
 
   for (const prog of track.programs) {
     if (track.channel === -1) continue;
-    const ch = usesDrums && !track.notes.some((n) => !n.isDrum) ? 9 : track.channel;
+    const ch = track.channel;
     events.push({
       tick: prog.tick,
       priority: 1,
@@ -117,7 +116,7 @@ function buildTrackEvents(track: MidiTrackData): TimedEvent[] {
   }
 
   for (const note of track.notes) {
-    const ch = note.isDrum ? 9 : note.channel;
+    const ch = note.channel;
     // Note-off priority (3) < note-on priority (5) so at the same tick,
     // the old note stops before the new one starts — matching SNES monophonic channels.
     events.push({

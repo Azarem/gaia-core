@@ -195,10 +195,26 @@ export function nspcPitchToMidi(pitchByte: number): number {
   return pitchByte - 0x80 + 24;
 }
 
-/** N-SPC pan ($00–$14) → MIDI CC 10 (0=hard left, 64=center, 127=hard right). */
+/**
+ * Engine pan curve (ARAM $0E10, 21 entries): voice gain 0–127 for pan steps 0–20.
+ * VOLL = PAN_CURVE[pan], VOLR = PAN_CURVE[20 − pan]  ⇒  pan 0 is hard RIGHT, pan 20 hard LEFT.
+ */
+export const PAN_CURVE: readonly number[] = [
+  0, 1, 3, 7, 13, 21, 30, 41, 52, 66, 81,
+  94, 103, 110, 115, 119, 122, 124, 125, 126, 127,
+];
+
+/**
+ * N-SPC pan ($00–$14) → MIDI CC 10 (0 = hard left, 64 = center, 127 = hard right).
+ *
+ * Inverts the engine's left/right gains through the equal-power law that
+ * General MIDI synths use for CC10.
+ */
 export function nspcPanToMidi(pan: number): number {
-  const clamped = Math.max(0, Math.min(20, pan & 0x1f));
-  return Math.round((clamped / 20) * 127);
+  const p = Math.max(0, Math.min(20, pan & 0x1f));
+  const left = PAN_CURVE[p]!;
+  const right = PAN_CURVE[20 - p]!;
+  return Math.round(((2 / Math.PI) * Math.atan2(right, left)) * 127);
 }
 
 /**
@@ -215,13 +231,16 @@ export function nspcTuningToPitchBend(tuning: number): number {
   return Math.max(0, Math.min(16383, 8192 + Math.round((tuning / 256) * 4096)));
 }
 
-/** Percussion opcodes $CA–$DF — generic GM drum fallback. */
-export const PERCUSSION_TO_GM_DRUM: Record<number, number> = {
-  0xca: 36, 0xcb: 37, 0xcc: 38, 0xcd: 39, 0xce: 40, 0xcf: 41,
-  0xd0: 42, 0xd1: 43, 0xd2: 44, 0xd3: 45, 0xd4: 46, 0xd5: 47,
-  0xd6: 48, 0xd7: 49, 0xd8: 50, 0xd9: 51, 0xda: 52, 0xdb: 53,
-  0xdc: 54, 0xdd: 55, 0xde: 56, 0xdf: 57,
-};
+/**
+ * S-DSP envelope/gain rate periods in 32 kHz samples, indexed by rate (0–31).
+ * Rate 0 never steps. Used by the SF2 writer to convert ADSR fields to times.
+ */
+export const DSP_RATE_PERIODS: readonly number[] = [
+  Infinity, 2048, 1536, 1280, 1024, 768, 640, 512,
+  384, 320, 256, 192, 160, 128, 96, 80,
+  64, 48, 40, 32, 24, 20, 16, 12,
+  10, 8, 6, 5, 4, 3, 2, 1,
+];
 
 export const MINIMAL_SONG_BASENAMES = new Set([
   'bgm_lolas_melody',

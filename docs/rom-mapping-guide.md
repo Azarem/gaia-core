@@ -1616,6 +1616,20 @@ The goal is to create blocks that mirror the game's logical architecture — not
 3. **Check `?BANK` declarations** — these are hard bank constraints that limit block placement
 4. **Identify shared code** — routines called by multiple blocks should be factored out
 
+### 9.3a Measuring and regrouping with `audit` and `blocks`
+
+Where a baserom provides them (Soul Blazer: `gaia-blazer-baserom`), two package scripts do the measuring and the regrouping, so that neither needs an ad-hoc script. Full reference: `notes-and-comments.md` §"Audit Report" and §"Blocks Merge".
+
+**`npm run audit` (read-only)** replaces the manual reference tracing of 9.3. After `npm run extract:lt` it reports, per group and per block, the note / part-note / comment coverage and the number of auto-named labels, plus the cross-file reference matrix (group -> group, file -> file) and the labels and files with the highest fan-in. Use it to:
+
+- find shared code: a block with many referencing files (`npm run audit -- --block=<name>`) belongs in a shared group, not in one scene
+- find tight clusters: file pairs with a high reference count (`--matrix`) are merge candidates
+- find hazards: the findings list names 2-byte references that target a movable block (bank-base hazard) and `?INCLUDE` closure gaps
+
+**`npm run blocks -- <spec.json> [--dry-run]`** applies the decision: `merge` blocks, `move-part` between blocks, `split-part` (cut one part in two at a label, optionally moving the second half), `rename` a block, `set` `scene` / `group` / `order` / `movable`. Nothing is written until the regrouped project has been extracted and rebuilt in a scratch folder and checked: the text of every label unchanged, 0 undefined references, no part crossing a bank, a consistent `?INCLUDE` closure, and every same-bank 2-byte reference still guaranteed to be one. The block-note keys and the text that mentions a renamed block move with it.
+
+Workflow for one coagulation step: `extract:lt`, `audit`, write the spec, `blocks --dry-run`, `blocks`, `extract:lt`, `rebuild`, `merge -- --check`, `names -- --check`. A regroup may move code inside a bank (the packer orders by size), so the ROM SHA-1 changes; renames and `scene` / `order` changes must leave it unchanged.
+
 ### 9.4 Module separation patterns
 
 **Scene actors** — each scene gets a folder with one `.asm` file per actor:

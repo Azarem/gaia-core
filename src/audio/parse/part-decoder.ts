@@ -14,15 +14,15 @@ import {
   SPC_SLOT_BASE,
   VELOCITY_TABLE_A,
   VELOCITY_TABLE_B,
-} from '../constants.ts';
+} from '../constants.js';
 import type {
   BgmFile,
   DecodedBgm,
   InstrumentDefinition,
   SampleDirEntry,
-} from '../types.ts';
-import { findBlockByAddr } from './bgm-parser.ts';
-import { disassembleSong } from './nspc-disassembler.ts';
+} from '../types.js';
+import { findBlockByAddr } from './bgm-parser.js';
+import { disassembleSong } from './nspc-disassembler.js';
 
 function blocksMatchTable(payload: Uint8Array, table: Uint8Array): boolean {
   if (payload.length !== table.length) return false;

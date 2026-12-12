@@ -1453,28 +1453,87 @@ A block or part that has the **same name** in `blocks.json` / `files.json` needs
 
 **Availability:** implemented in `gaia-iog-baserom` (`src/names-merge.ts`, shared helpers in `src/notes-common.ts`, wired as the `names` case in `src/index.ts`). It does not depend on engine internals. Robotrek uses a single `names.json`, so it would need the bank-file logic replaced there.
 
-### Future Improvement: Block Audit Report (`audit:blocks`)
+### Implemented: Audit Report (`npm run audit`)
 
-An automated audit report would help agents and humans prioritize documentation work:
+`audit` is a **read-only** report over the extracted tree. It answers "where is the documentation thin", "which files depend on which" and "is the block structure consistent". It never changes notes, names, blocks or the extracted tree; `--json=<path>` is the only thing it can write. Run `npm run extract:lt` (or `extract`) first: the report is only as fresh as `extracted/`, and it refuses an incomplete extraction (see "Extraction hygiene").
 
-```
-# Example output
-Block: cop_handlers_flow (bank00)
-  Block note: ✓ exists
-  Part notes: 28/30 routines covered (missing: WaitByte, WaitWord)
-  Comments:   18 comments across 487 instructions (3.7% coverage)
-  Names:      0 generic labels remaining
-  Coverage:   ██████░░░░ 60% — complex routines SwitchCase, BranchOnFlagWord under-documented
-
-Block: combat_collision (bank03)
-  Block note: ✗ missing
-  Part notes: 3/12 routines covered
-  Comments:   0 comments across 892 instructions
-  Names:      4 generic labels (code_03A1B0, WorldMapControllerEntry, code_03A380, code_03A4C2)
-  Coverage:   ░░░░░░░░░░ 0% — needs full documentation pass
+```bash
+npm run audit                          # summary: coverage per group, top fan-in, group x group matrix, findings
+npm run audit -- --blocks              # one row per block (add --group=<name> to filter)
+npm run audit -- --block=<name>        # one block in detail: every label with note / auto-name state, includes, reference counts
+npm run audit -- --matrix              # file -> file reference pairs, sorted by count
+npm run audit -- --top=N               # rows in the fan-in and matrix tables (default 25)
+npm run audit -- --json=<path>         # also write the whole report as JSON
 ```
 
-This would combine `db-us/names/` scanning (flag generic labels), part note coverage (which named routines lack notes), comment density (instructions per comment ratio), and block note presence into a single actionable report.
+| Column | Meaning |
+|--------|---------|
+| `blocks`, `lines`, `instr` | blocks (extracted files), source lines and instructions |
+| `top`, `sub` | top-level labels (`name {`, `name:`, `[name]`, `\|name`) and sub-labels (`Parent:` colon labels inside a block) |
+| `auto` | labels still carrying a generated name (`code_0064F8`, `binary_006516`, ...: lower-case type, `_`, six hex digits); shown as a percentage in the group table |
+| `bnote` | the block has a block note (`✓` in the per-block table) |
+| `pnote` | top-level labels that have a part note, as a percentage |
+| `comm` | inline comments, as a percentage of instructions |
+| `out`, `in` | cross-file references written by this block / aimed at labels of this block (counted per reference site, `block.label` qualified) |
+
+The reference matrix has three levels: **group -> group** (rows reference columns; the diagonal is between two files of one group), **file -> file** pairs (`--matrix`), and the **top fan-in** labels and files, i.e. the targets that most other code leans on. A reference is classified by form (`short` `&`, `long` `@`, `bank` `^`, `rel` branch), which is how the findings below are found.
+
+**Findings** (printed at the end; every one is a consistency problem to read, none is fatal): blocks of `blocks.json` without an extracted file; extracted files without a block; labels defined twice; `block.label` qualifiers whose block does not define the label; dangling `?INCLUDE`; cross-file references without a matching `?INCLUDE` (closure gaps); lines in column 0 that are not labels or directives; and **2-byte references that target a movable block** (the packer chooses that block's bank, so a `&`/`$&` reference from another bank is a bank-base hazard).
+
+**Availability:** implemented in `gaia-blazer-baserom` (`src/audit.ts`, parser in `src/asm-index.ts`, wired as the `audit` case in `src/index.ts`). The parser reads only the extracted `.asm`, so it ports to another baserom by copying the two files and the `package.json` script; the group, scene and movable data come from `us/blocks.json` (Blazer layout: group -> block -> `{ movable, order, scene, parts }`).
+
+### Implemented: Blocks Merge (`npm run blocks`)
+
+`blocks` is the **only way to regroup `us/blocks.json` in bulk**: merge blocks, move a part between blocks, rename a block, set `scene` / `group` / `order` / `movable`. It exists so that nobody writes a one-off script that edits `blocks.json`, moves block-note keys or search-and-replaces block names. Labels, part notes, comments and names are keyed by label or address, which a regroup keeps, so they are never touched.
+
+```bash
+cd <baserom-repo>
+npm run extract:lt                                # a fresh tree (audit reads it)
+npm run audit -- --block=<name>                   # who references the blocks you are about to join or move
+# 1. create the spec, e.g. plans/extracted-audit/edits/I010_blocks.json (Write tool, whole file)
+npm run blocks -- <spec.json> --dry-run           # 2. everything below is checked; nothing is written
+npm run blocks -- <spec.json>                     #    write blocks.json, transforms.json, block notes, text
+npm run extract:lt && npm run rebuild             # 3. the extracted tree now follows the new layout
+npm run merge -- --check && npm run names -- --check
+```
+
+**Spec format:** a JSON array of operations, applied in order (each sees the result of the one before). `row` and `note` are free text for the audit trail; any other unknown key is an error. The first operation that fails stops the run.
+
+```json
+[
+  { "op": "merge", "blocks": ["lib_010000", "lib_010069"], "into": "lib_010000", "row": "G-12" },
+  { "op": "move-part", "parts": ["code_010069"], "to": "lib_010069", "create": { "group": "library", "order": -1 } },
+  { "op": "rename", "block": "engine_0064F8", "to": "engine_inventory_lookup" },
+  { "op": "set", "blocks": ["w6_actor_01EC4B", "w6_actor_01EC4B_part2"], "scene": "story" }
+]
+```
+
+| Operation | Fields | Effect |
+|-----------|--------|--------|
+| `merge` | `blocks` (>= 2), `into` (one of them, or a new name); optional `group`, `scene`, `order`, `movable`, `createGroup`, `notes: "join"` | all parts of the listed blocks become the block `into` (parts sorted by `order`, else start). The blocks must agree on `movable` / `order` / `scene` and on the group, or the op sets them. At most one block may have a block note unless `notes` is `"join"` (notes are joined in the listed order). `transforms.json` lists are concatenated (a warning says they now apply to the whole block). Mentions of the absorbed names are rewritten to `into`. **Not re-appliable.** |
+| `move-part` | `part` or `parts` (part names), `to`; optional `from` (checked), `create` | moves parts into another block. `to` may be new: `create` needs `group` and may give `scene`, `order`, `movable`. A block cannot be emptied (merge it instead). Re-appliable (a part already in `to` is unchanged). |
+| `split-part` | `part`, `at`, `name`; optional `to`, `create` | cuts one part in two at the file offset `at` (the decimal `; {n}` tag of the first instruction of the second half, strictly inside the part). The first half keeps the name and the start; the second half is called `name` and copies the type. `name` must be the label the extraction prints at `at` (another name loses that label and the text check fails). `to` moves the second half into another block with the rules of `move-part` (`create` as there). Write several cuts as several operations. **The verifier cannot see fall-through:** the instruction before `at` must end a routine (`RTS`, `RTL`, `RTI`, `JMP`, `BRA`, `BRL`); read it in the `extract:lt` output before cutting. A cut that changes the accumulator or index width the extraction infers at the cut shows up as a text difference (see I022: fix it with an `M` / `X` entry in `overrides.json`). Re-appliable (a part `name` that already starts at `at` is unchanged). |
+| `rename` | `block`, `to` | renames the `blocks.json` key, the `transforms.json` key, the block-note key (re-sorted within its bank file) and every whole-word mention in `notes/` text, `docs/`, `baserom/` and `us/*.json`. Re-appliable. |
+| `set` | `block` or `blocks`; any of `scene`, `group`, `order`, `movable`; `createGroup` | sets properties; `null` removes `scene` / `order`; `movable: false` removes the property; `group` moves the block to another top-level key (a new group needs `createGroup: true`). Re-appliable. |
+
+**Validation (before any write; one error aborts everything):**
+
+| Check | What it proves |
+|-------|----------------|
+| Structure | identifiers valid; block and part names unique and not colliding with each other or with `files.json`; no part crosses a bank; no two parts overlap; a non-movable block lies in one bank; every block fits one bank |
+| Text | in a scratch folder (system temp, always removed) the project is extracted and rebuilt twice, with the current blocks and with the new ones. **Every label has the same text** (the `block.` qualifier, part-note lines and comment padding are ignored, the `; {address}` tags are not); no label lost or created |
+| Rebuild | the new layout assembles: **0 undefined references**, no duplicate label, no short branch that no longer reaches, no bank overflow. ROM size and SHA-1 of both builds are printed |
+| Includes | every `?INCLUDE` names an existing block or asset; every cross-file reference has its `?INCLUDE` (a gap the old tree already had is a warning); `block.label` qualifiers name the block that holds the label |
+| Banks | every 2-byte reference that was guaranteed to stay in one bank (same file, or both blocks pinned to one bank) still is, and the target of a cross-file 2-byte reference keeps its bank pin. This catches a part moved into a block of another bank and `movable: true` on a block that short references reach |
+| Names | a new block name must not already be a label of the code |
+
+The packer places files per bank, largest first, so **a regroup normally changes the ROM bytes** (a warning says so; SHA-1 and size are in the report). The text and bank checks are what make that safe; verify any actor-heavy area at runtime, with Mesen2 where it matters. `rename`, and `scene` / `order` changes, must **not** change the bytes. Never compare the result with the original ROM; the baseline is the build before the spec.
+
+**Limits:** it rewrites names in text with whole-word replacement and leaves a name alone (with a warning) when the old block name is also a label of the code (rename the label with `npm run names` first); a file under `baserom/` named after a renamed block must be renamed by hand; it cuts a part only with `split-part` (a cut needs a label at the offset) and cannot touch `files.json`.
+
+**Files touched:** `us/blocks.json` (rewritten in the project format: 4-space indent, one line per part, block properties before `parts`; the tool warns if the current file is not already in that format), `us/transforms.json` (only when a rule list moves), `notes/blockNotes/bankNN.json` (key moves with the block, into the bank of its lowest part start), and the text files listed above.
+
+**Availability:** implemented in `gaia-blazer-baserom` (`src/blocks-edit.ts`, `src/blocks-verify.ts`, shared parser `src/asm-index.ts`, wired as the `blocks` case in `src/index.ts`). The verification calls `DbRootUtils.extractAllContent` / `rebuildAllContent` from `@gaialabs/core` in-process.
 
 ### Future Improvement: Part Note Templates
 
