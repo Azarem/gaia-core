@@ -340,7 +340,7 @@ export class RomWriter {
     }
 
     let bix = 0;
-    const rootLoc = blocks[0].location;
+    const rootLoc = Object.keys(fileLookup ?? {}).length > 0 ? blocks[0].location : 0;
 
     for (const block of blocks) {
       let position = block.location; // Always start at block's absolute location
@@ -491,7 +491,7 @@ export class RomWriter {
 
             if(addrOffset !== undefined) {
               loc += addrOffset;
-              if(fileLookup?.size) loc -= rootLoc;
+              loc -= rootLoc;
             // } else if (type === AddressType.OddLocation) {
             //   const bankFlag = root.config.cpuMode === CpuMode.Fast ? Address.FAST_BANK_FLAG : 0;
             //   const bankReal = position >> 16;

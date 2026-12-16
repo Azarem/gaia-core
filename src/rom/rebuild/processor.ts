@@ -30,7 +30,6 @@ export class RomProcessor {
 
     if(modules) conditionFiles.push(...modules);
     
-    const dummyMap: Record<string, number> = {};
     for (const file of allFiles) {
       if (file.type.isPatch) { patches.push(file); asmFiles.push(file);} 
       else if (file.type.isBlock) asmFiles.push(file);
@@ -49,7 +48,7 @@ export class RomProcessor {
         }
         file.rawData = undefined;
         file.rawData = new Uint8Array(ChunkFileUtils.calculateSize(file));
-        RomWriter.parseAssembly(this.writer.root, file.parts, dummyMap, file.includeLookup!, file.rawData!, file.base);
+        RomWriter.parseAssembly(this.writer.root, file.parts, {}, file.includeLookup!, file.rawData!, file.base);
       }
     }
 

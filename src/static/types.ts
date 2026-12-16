@@ -14,6 +14,7 @@ import { DbFileType } from '../database';
  */
 export interface PackageSummary {
   projectName: string;
+  romName: string;
   version: string;
   notes: string[];
   modules: any[];
