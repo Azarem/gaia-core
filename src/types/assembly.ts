@@ -38,6 +38,8 @@ export class AsmBlock {
   public structName?: string;
   public includes?: Set<{block: ChunkFile, part: AsmBlock}>;
   public file: ChunkFile;
+  /** The block's list was closed with `]!`: it has no delimiter of its own (rebuild only) */
+  public openList?: boolean;
 
   constructor(
     file: ChunkFile,

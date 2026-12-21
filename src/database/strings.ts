@@ -12,6 +12,8 @@ export class DbStringCommand {
   public halt: boolean;
   public dictionary?: DbStringDictionary;
   public newline: boolean;
+  /** Extra operand types picked by the value of the first operand (a sub-command byte), keyed by that value */
+  public subTypes?: Record<string, string[]>;
 
   constructor(data: Partial<DbStringCommand>) {
     if(typeof data.id !== 'number') throw new Error('Id is required');
@@ -24,6 +26,27 @@ export class DbStringCommand {
     this.halt = data.halt ?? false;
     this.dictionary = data.dictionary ?? undefined;
     this.newline = data.newline ?? false;
+    this.subTypes = data.subTypes ?? undefined;
+  }
+
+  /** The operand types of this command, with the sub-command's own operands when the first operand picks some */
+  public typesFor(sub: number | undefined): string[] {
+    const extra = sub !== undefined ? this.subTypes?.[sub.toString()] : undefined;
+    return extra ? [...this.types, ...extra] : this.types;
+  }
+
+  /** The size in bytes of this command's operands, or undefined when one (Binary) runs to its own delimiter */
+  public operandSize(sub: number | undefined): number | undefined {
+    let size = 0;
+    for (const t of this.typesFor(sub)) {
+      switch (t) {
+        case MemberType.Byte: size += 1; break;
+        case MemberType.Word: case MemberType.Offset: size += 2; break;
+        case MemberType.Address: case MemberType.Location: size += 3; break;
+        default: return undefined;
+      }
+    }
+    return size;
   }
 }
 
@@ -72,7 +95,9 @@ export class DbStringDictionary {
 export class DbStringType {
   public name: string;
   public delimiter: string;
-  public terminator: number;
+  /** Undefined: strings of this type have no terminator byte; one ends at a halting command or where the next
+   *  referenced string (or the part) begins */
+  public terminator?: number;
   public commands: Record<string, DbStringCommand>;
   public commandLookup: Record<number, DbStringCommand>;
   public layers: DbStringLayer[];
@@ -84,7 +109,7 @@ export class DbStringType {
   constructor(data: Partial<DbStringType>) {
     if(!data.name) throw new Error('Name is required');
     if(!data.delimiter) throw new Error('Delimiter is required');
-    if(typeof data.terminator !== 'number') throw new Error('Terminator is required');
+    if(data.terminator !== undefined && typeof data.terminator !== 'number') throw new Error('Terminator must be a number');
     if(!data.layers || !data.layers.length) throw new Error('Layers are required');
 
     this.name = data.name;

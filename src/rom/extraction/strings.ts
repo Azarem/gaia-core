@@ -34,14 +34,19 @@ export class StringReader {
     builder.push(cmd.name);
 
     let first = true;
-    for (const t of cmd.types ?? []) {
+    let types = cmd.types ?? [];
+    for (let ti = 0; ti < types.length; ti++) {
+      const t = types[ti];
       builder.push(first ? ":" : ",");
       first = false;
 
       switch (t) {
-        case MemberType.Byte:
-          builder.push(this._romDataReader.readByte().toString(16).toUpperCase());
+        case MemberType.Byte: {
+          const value = this._romDataReader.readByte();
+          if (ti === 0 && cmd.subTypes) types = cmd.typesFor(value);
+          builder.push(value.toString(16).toUpperCase());
           break;
+        }
         case MemberType.Word:
           builder.push(this._romDataReader.readUShort().toString(16).toUpperCase());
           break;
@@ -77,6 +82,16 @@ export class StringReader {
     if(cmd.newline) builder.push(`\\${RomProcessingConstants.NEWLINE}`);
   }
 
+  /** Whether the operands of a command just read would run past the part end or over a referenced location */
+  private operandsCrossEntry(cmd: DbStringCommand): boolean {
+    const at = this._romDataReader.position;
+    const size = cmd.operandSize(this._romDataReader.romData[at]);
+    if (size === undefined) return false; // Binary runs to its own delimiter
+    if (at + size > this._blockReader._partEnd) return true;
+    for (let i = 0; i < size; i++) if (this._blockReader._referenceManager.containsStruct(at + i)) return true;
+    return false;
+  }
+
   public parseString(stringType: DbStringType, fixedSize: number, isRaw: boolean): StringWrapper {
     const commands = stringType.commandLookup;
     const dictionaries = stringType.dictionaries;
@@ -105,11 +120,14 @@ export class StringReader {
         const next = mod[prev]
         if(next) builder[builder.length - 1] = next;
         else builder.push(currentLayer.map[c - (currentLayer.base ?? 0)]);
-      } else if ((cmd = commands[c])) {
+      } else if ((cmd = commands[c]) && !this.operandsCrossEntry(cmd)) {
         this.resolveCommand(cmd, builder);
         if (cmd.halt) {
           break;
         }
+      } else if (cmd) {
+        // its operands would run into the next referenced string or past the part: the byte alone, as a value
+        builder.push(`[${c.toString(16).toUpperCase().padStart(2, '0')}]`);
       } else {
         let found = false;
 
@@ -148,7 +166,8 @@ export class StringReader {
             index = ((index & upperFlag) >> 1) | (index & lowerFlag);
           }
           //const index = currentLayer.shift ? DbStringTypeUtils.getShiftDown(currentLayer.shift)(c) : c - (currentLayer.base ?? 0);
-          if (index >= 0 && index < currentLayer.map.length) {
+          // an empty map slot (null) is a byte with no character yet: written as a value like a byte past the map
+          if (index >= 0 && index < currentLayer.map.length && currentLayer.map[index] != null) {
             builder.push(currentLayer.map[index]);
           } else {
             // Fallback for unknown characters

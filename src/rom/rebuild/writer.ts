@@ -17,6 +17,18 @@ import { RomProcessor as RebuildProcessor } from './processor';
 import { Op } from '../../types/assembly';
 import { CpuMode, MemoryMapMode } from '../../types/addressing';
 //import { ConditionBlock } from './assembler';
+/** The byte sum of `length` bytes from `start`, with a part shorter than a power of two repeated up to it */
+function mirroredSum(buf: Uint8Array, start: number, length: number, mask: number): number {
+  while (mask && !(length & mask)) mask >>= 1;
+  let sum = 0;
+  for (let i = start; i < start + mask; i++) sum += buf[i];
+  let rest = length - mask;
+  if (!rest) return sum;
+  let restSum = mirroredSum(buf, start + mask, rest, mask >> 1);
+  while (rest < mask) { rest += rest; restSum += restSum; }
+  return sum + restSum;
+}
+
 /**
  * ROM writer (binary)
  * Converted from ext/GaiaLib/Rom/Rebuild/RomWriter.cs (subset: binary write only)
@@ -128,15 +140,15 @@ export class RomWriter {
           break;
 
         case 'entry':
-          let location = 0;
+          // a label resolves to its address; a number from config.json ("nativeAbort": 63232) is the vector word itself;
+          // a vector with no value, or whose label does not exist, is written as 0 (not the address of location 0)
           if(typeof value === 'string') {
-            location = value === '' ? 0 : masterLookup[value.toUpperCase()]?.location ?? 0;
-          } else if(typeof value === 'number') {
-            location = value;
+            const location = value === '' ? undefined : masterLookup[value.toUpperCase()]?.location;
+            value = location === undefined ? 0
+              : Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).toInt();
+          } else if(typeof value === 'number' && !rawNumber && value !== 0) {
+            value = Address.fromLocation(value, this.root.config.memoryMode, this.root.config.cpuMode).toInt();
           }
-          // a label resolves to its address; a number from config.json ("nativeAbort": 63232) is the vector word itself
-          if(!rawNumber || typeof value === 'string')
-            value = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).toInt();
 
         case 'word':
           buf[pos] = value & 0xFF;
@@ -175,15 +187,18 @@ export class RomWriter {
     let sum = 0;
     for (let i = 0; i < buf.length; i++) sum += buf[i];
 
-    const comp = ~sum;
+    // The header checksum of a ROM whose size is not a power of two sums the rest of the ROM mirrored up to the next
+    // power of two, as the cartridge mapping repeats it (a 1.5 MiB ROM: the first MiB plus the last 512 KiB twice).
+    const headerSum = mirroredSum(buf, 0, buf.length, 0x800000);
+    const comp = ~headerSum;
 
     for(const header of this.root.headers) {
       if(header.condition && !eval(header.condition)) continue;
       let pos = new Address(header.bank, header.address, this.root.config.memoryMode).toLocation();
       for(const part of header.parts) {
         if(part.name === 'checksum') {
-          buf[pos] = sum & 0xFF;
-          buf[pos + 1] = (sum >> 8) & 0xFF;
+          buf[pos] = headerSum & 0xFF;
+          buf[pos + 1] = (headerSum >> 8) & 0xFF;
         } else if(part.name === 'compliment') {
           buf[pos] = comp & 0xFF;
           buf[pos + 1] = (comp >> 8) & 0xFF;

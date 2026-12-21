@@ -90,7 +90,7 @@ my-game-baserom/
 │   ├── mnemonics.json      # RAM/WRAM symbolic names
 │   ├── scenes.json         # Scene ID → name mapping
 │   ├── groups.json         # Scene group organization
-│   ├── rewrites.json       # Address rewrite rules for rebuild
+│   ├── rewrites.json       # References written as label+offset
 │   ├── transforms.json     # Post-extraction transforms
 │   └── fixups.json         # Patch fixup hooks + mnemonic definitions
 ├── extracted/              # Output from extraction (generated)
@@ -665,6 +665,10 @@ Parts can have an `order` field to control their position in extracted output, i
 
 The `order` field tells the assembler where to place this part during output — useful when parts are non-contiguous in ROM but logically belong together.
 
+#### Block `base`: a table of offsets from another origin
+
+A block-level `base` makes every 2-byte pointer (`&`) in the block an offset from an origin of your choice: the word is read as `target - (block start - base)`, and the rebuild writes it back the same way. Set `base = block start - origin`. Romancing SaGa's command pool is indexed by such a table: each word is the low 16 bits of the entry's file offset, from `0xD0000` for entries in banks `$1A`/`$1B` and from `0xE0000` for bank `$1C`, so the table is cut into two blocks with their own `base`, typed `&PoolString`; every entry becomes a label, wherever it lies in the two banks. A word `$0000` stays a literal. The table blocks must keep their location (`config.json` `pinnedLayout`), and a block's parts are written back to back, so a block must not have a hole where a part moved out.
+
 ### 2.3 Part property reference
 
 | Property | Required | Description |
@@ -1105,7 +1109,7 @@ Structs define the layout of repeated data records — tables where each row has
 | `discriminator` | Field index (0-based) used to distinguish subtypes |
 | `parent` | Parent struct name for polymorphic struct hierarchies |
 
-**Pointers into a struct table, and delimited lists.** A part typed with a struct is read as an array of records. A record that a pointer reaches (another record's field, code, or another table) starts a new labeled entry, even when the pointer is found only after the array was read, for example a record that points at itself or at a later record of the same table. The extractor reads such parts again (the log says `Re-read N parts for records referenced from inside their array`). For a delimited list, a pointer to a later record or to the delimiter itself (an empty tail list) cuts the list there. The cut list is written with `]!`, which the rebuild closes without a delimiter, because the ROM has none between the two lists. A list that runs to the end of its part without a delimiter is also written with `]!`, unless the byte right after the part is its delimiter (then `]` keeps writing that byte). An empty list that is an entry of its own (a shared empty tail, such as a table's "no entries" list) has no record to name its type, so the extractor writes its delimiter as a value and closes it with `]!`; no transform is needed:
+**Pointers into a struct table, and delimited lists.** A part typed with a struct is read as an array of records. A record that a pointer reaches (another record's field, code, or another table) starts a new labeled entry, even when the pointer is found only after the array was read, for example a record that points at itself or at a later record of the same table. The extractor reads such parts again (the log says `Re-read N parts for records referenced from inside their array`). For a delimited list, a pointer to a later record or to the delimiter itself (an empty tail list) cuts the list there. The cut list is written with `]!`, which the rebuild closes without a delimiter, because the ROM has none between the two lists. A list that runs to the end of its part without a delimiter is also written with `]!`, unless the byte right after the part is its delimiter (then `]` keeps writing that byte). An empty list that is an entry of its own (a shared empty tail, such as a table's "no entries" list) has no record to name its type. The rebuild closes an empty `[ ]` with the delimiter of the struct type of the blocks.json part of the same name, or else with the delimiter of the last struct written directly in a list before it in the same file (a value written in a list, such as a pointer or `#FF`, clears it). The extractor writes `[ ]` when that gives the right delimiter, and otherwise writes the delimiter as a value and closes the list with `]!` (always in a file with transforms, which can rewrite what comes before); no transform is needed:
 
 ```asm
 chest_list_none [
@@ -1113,7 +1117,7 @@ chest_list_none [
 ]!
 ```
 
-An empty list written by hand as `[ ]` takes its delimiter from the struct type of the blocks.json part of the same name; otherwise it takes the delimiter of the last struct written before it.
+When you write an empty list by hand, use `[ ]` only where one of those two rules gives its delimiter; otherwise write the delimiter and `]!` as above.
 
 ```asm
 event_list_052BB5 [
@@ -1125,6 +1129,27 @@ event_list_052BBC [
   ...
 ]
 ```
+
+**Shared tails: prefer an address rewrite.** When pointers enter a data list at a later record (several scenes sharing the end of one list), the cut splits one list into two labels. An entry in `rewrites.json` keeps it whole instead. It maps the file offset a pointer reaches to the file offset of the list's own label, both decimal, and the pointer is then written as that label plus a byte offset:
+
+```json
+{ "711947": 711941 }
+```
+
+```asm
+sc_ix_0ADCFE [
+  conveyor-index < #55, &sc_data_0ADD05 >   ;00
+  conveyor-index < #EA, &sc_data_0ADD05+6 >   ;01
+]
+```
+
+| Pointer reaches | Use | Why |
+|---|---|---|
+| A later record of a data list (IOG `scene_thinkers`) | A rewrite | The list stays whole and ends with its delimiter, so patches can extend it with `+=` |
+| A record of a script (a jump or call target) | The label (default) | It is a code label: an offset is hard to read and breaks when a record is inserted |
+| An empty list of its own | The label (default) | There is no other list to offset from |
+
+The offset is a fixed number of bytes: when you insert or remove records before the target, update every `+N` that points past them.
 
 ### 7.4 Polymorphic structs (meta-structs)
 
@@ -1223,7 +1248,7 @@ Each key in `stringTypes.json` defines a complete string type with its encoding,
 | Property | Description |
 |----------|-------------|
 | `delimiter` | The character used to delimit the string in extracted `.asm` text. Each type uses a different delimiter so the engine can distinguish types: `` ` `` for DialogString, `\|` for ConsoleString, `~` for SpriteString |
-| `terminator` | The byte value that ends the string in the ROM binary (e.g., `202` = `$CA`, `0` = `$00`) |
+| `terminator` | The byte value that ends the string in the ROM binary (e.g., `202` = `$CA`, `0` = `$00`). Optional: a type without one has no end byte; a string ends at a `halt` command, at the next referenced string or at the part end, and the rebuild writes no byte after it (a stream of commands and text that runs on into the next entry, such as Romancing SaGa's command pool) |
 | `greedyTerminator` | If `true`, the engine consumes the terminator as part of the string (treats it as the `[END]`/`[RET]` command). If absent/false, the terminator is a separate sentinel |
 | `layers` | Array of character map layers — defines the byte-to-character mapping |
 | `commands` | Object mapping command names to their binary encoding and parameter types |
@@ -1286,6 +1311,9 @@ String commands are byte sequences embedded within strings that control text for
 | `types` | Array of parameter types following the command byte (e.g., `["Byte", "Byte"]` means two 1-byte parameters) |
 | `halt` | If `true`, this command terminates the string (e.g., `[END]`, `[RET]`) |
 | `delimiter` | For commands with variable-length payloads (like `ESC`), the byte that ends the payload |
+| `subTypes` | For a command whose first operand is a sub-command byte that picks more operands: extra types keyed by that byte's value (decimal), e.g. `"types": ["Byte"], "subTypes": { "7": ["Byte", "Byte", "Byte", "Byte"], "17": ["Byte"] }` reads `$40 $07 a b c d` as `[S:7,a,b,c,d]` and `$40 $05` as `[S:5]` |
+
+A command whose operands would run past the part end or over a referenced location (the start of another string) is written as its byte alone, `[40]`, and the bytes after it are read as the next tokens: the rebuild writes the same bytes and the next string keeps its label. A byte with no character in the map (an empty `null` slot, or past the map) is written as its value, `[F9]`, and a dictionary command whose index is past the dictionary's entries stays a command, `[K:EF]`; both rebuild to the same bytes.
 
 **IOG DialogString commands reference:**
 
@@ -2211,7 +2239,7 @@ See `curated/gaialabs/code-bank-documentation.md` for complete standards.
 | `mnemonics.json` | RAM/WRAM symbolic address names | Optional |
 | `scenes.json` | Scene ID → name/group mapping | Yes |
 | `groups.json` | Location group organization with prefixes | Yes |
-| `rewrites.json` | Address rewrite rules for rebuild | Optional |
+| `rewrites.json` | Address rewrites: a reference to one location is written as an offset from another label (see [7.3](#73-struct-properties)) | Optional |
 | `transforms.json` | Post-extraction transforms | Optional |
 | `fixups.json` | Patch fixup hooks and mnemonic definitions | Optional |
 

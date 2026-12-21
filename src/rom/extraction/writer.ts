@@ -43,6 +43,16 @@ export class BlockWriter {
   private _isInline: boolean = false;
   private _currentPart: AsmBlock | null = null;
   private _currentBlock: ChunkFile | undefined = undefined;
+  /**
+   * The delimiter the rebuild gives an empty untyped list `[ ]` written next in this file, mirroring the assembler:
+   * the delimiter of the last struct written directly in an untyped list, cleared by a value written in a list.
+   * null: not known (a file with transforms, or a list or struct inside code), so an empty list spells its delimiter.
+   */
+  private _lastDelimiter: number | undefined | null = undefined;
+  private _structDepth = 0;
+  private _opDepth = 0;
+  private _entryName?: string;
+  private _partTypes?: Map<string, string>;
 
   /** Transforms that were invalid or matched nothing while generating asm (see `getTransformWarnings`). */
   public readonly transformWarnings: TransformWarning[] = [];
@@ -102,6 +112,8 @@ export class BlockWriter {
     const lines: string[] = [];
     this._referenceManager = block.referenceManager!;
     this._currentBlock = block;
+    // transforms rewrite the text after it is written, so what the assembler will see cannot be told here
+    this._lastDelimiter = block.transforms?.length ? null : undefined;
 
     const notes = this._root.blockNotes[block.name];
     if (notes?.length > 0) {
@@ -425,6 +437,7 @@ export class BlockWriter {
       if (!name) name = this._referenceManager.tryGetName(t.location).referenceName;
       if (!name) name = this._referenceManager.createLocationFallbackName(t.location);
       
+      this._entryName = name;
       const objectLines = this.writeObject(t.object, depth + 1);
 
       const notes = this._root.partNotes[name];
@@ -448,16 +461,28 @@ export class BlockWriter {
     const parts: string[] = [];
     const isInline = this._isInline;
     this._isInline = true;
+    if (this._opDepth) this.forgetDelimiter();
+    this._structDepth++;
     for (const part of structObj.parts) {
       const partLines = this.writeObject(part, depth);
       parts.push(partLines.join(RomProcessingConstants.NEWLINE));
     }
+    this._structDepth--;
     const line = `${structObj.name} < ${parts.join(', ')} >`;
     this._isInline = isInline; // match C# spacing behaviour
     return [line];
   }
 
   private writeOpArray(opList: Op[], depth: number): string[] {
+    this._opDepth++;
+    try {
+      return this.writeOpArrayLines(opList, depth);
+    } finally {
+      this._opDepth--;
+    }
+  }
+
+  private writeOpArrayLines(opList: Op[], depth: number): string[] {
     const lines: string[] = [];
     lines.push('{');
     const isInline = this._isInline;
@@ -594,26 +619,7 @@ export class BlockWriter {
           const parts = str.substring(six + 1, eix).split(/[,: ]/);
           const cmd = stringObj.type.commands[parts[0]];
           if(cmd) {
-            for (const t of cmd.types) {
-              switch (t) {
-                case MemberType.Byte:
-                  mix += 1;
-                  break;
-                case MemberType.Word:
-                case MemberType.Offset:
-                  mix += 2;
-                  break;
-                case MemberType.Address:
-                case MemberType.Location:
-                  mix += 3;
-                  break;
-                case MemberType.Binary:
-                  mix += parts.length - 1;
-                  break;
-                default:
-                  throw new Error('Unsupported member type');
-              }
-            }
+            mix += cmd.operandSize(parts.length > 1 ? parseInt(parts[1], 16) : undefined) ?? parts.length - 1;
           } else {
             mix += parts.length - 1;
           }
@@ -648,7 +654,8 @@ export class BlockWriter {
         if(dictionary) entryText = dictionary.entries[entryIx - dictionary.base!];
       }
 
-      str = str.substring(0, dix) + (entryText ?? '') + str.substring(eix + 1);
+      // an index past the dictionary's entries stays a command, so its bytes are kept
+      str = str.substring(0, dix) + (entryText ?? `[${str.substring(dix + 1, eix)}]`) + str.substring(eix + 1);
     }
 
     //Remove marker bytes
@@ -667,20 +674,32 @@ export class BlockWriter {
     this._isInline = false; // start elements on their own lines
     const showIndex = arr.length > 1;
 
+    if (this._opDepth) this.forgetDelimiter();
+    // a list outside any struct has no type in the text: the structs written directly in it name the delimiter
+    const untyped = this._structDepth === 0;
+    const entryName = depth === 0 ? this._entryName : undefined;
+
     for (let i = 0; i < arr.length; i++) {
       const objLines = this.writeObject(arr[i], depth + 1, false, true);
       for (const line of objLines) lines.push(indent + '  ' + line);
       if (showIndex) lines[lines.length - 1] += `   ;${i.toString(16).toUpperCase().padStart(2, '0')}`;
+      this.noteListElement(arr[i], objLines[0], untyped);
     }
 
     // An empty list that is an entry of its own (for example the shared empty tail of a delimited table) has no
     // record to name its struct type, so the rebuild cannot tell its delimiter: write the delimiter as a value and
     // close with `]!`, so the rebuild writes exactly that.
     const listDelimiter = arr.length === 0 && depth === 0 ? getListDelimiter(arr) : undefined;
-    const delimiter = listDelimiter
-      ? this._root.structs[listDelimiter.type.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase()]?.delimiter
-      : undefined;
-    if (delimiter !== undefined) {
+    const delimiter = listDelimiter ? this.structDelimiter(listDelimiter.type) : undefined;
+    // `[ ]` when the rebuild will give it the same delimiter: the struct type of the blocks.json part of that name,
+    // else the delimiter of the last struct written in a list before it
+    const inferred = delimiter === undefined || this._lastDelimiter === null ? null
+      : (entryName !== undefined ? this.partDelimiter(entryName) : undefined) ?? this._lastDelimiter;
+    if (delimiter !== undefined && inferred === delimiter) {
+      lines.push(indent + ']');
+    } else if (delimiter !== undefined) {
+      // the value written in the list clears what the rebuild remembers
+      if (this._lastDelimiter !== null) this._lastDelimiter = undefined;
       lines.push(indent + '  ' + (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD
         ? `#${delimiter.toString(16).toUpperCase().padStart(4, '0')}`
         : `#${delimiter.toString(16).toUpperCase().padStart(2, '0')}`));
@@ -691,6 +710,47 @@ export class BlockWriter {
     }
     this._isInline = isInline;
     return lines;
+  }
+
+  /** Mirrors the assembler on an element written in a list: a struct directly in an untyped list sets the
+   *  remembered delimiter, a value (a line starting with an address-space character) clears it */
+  private noteListElement(obj: unknown, firstLine: string | undefined, untyped: boolean): void {
+    if (this._lastDelimiter === null) return;
+    switch (this.getObjectType(obj)) {
+      case ObjectType.Array:
+      case ObjectType.StringWrapper:
+        return; // a nested list noted its own elements; a string leaves it as it is
+      case ObjectType.StructDef:
+        if (untyped) this._lastDelimiter = this.structDelimiter((obj as StructDef).name, true);
+        return;
+      default:
+        if (firstLine !== undefined && RomProcessingConstants.ADDRESS_SPACE.includes(firstLine[0])) this._lastDelimiter = undefined;
+        else this.forgetDelimiter();
+    }
+  }
+
+  private forgetDelimiter(): void {
+    this._lastDelimiter = null;
+  }
+
+  /** The delimiter of a struct type, or of its parent (as the assembler takes it) */
+  private structDelimiter(type: string, withParent: boolean = false): number | undefined {
+    const norm = (t: string) => t.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase();
+    const struct = this._root.structs[norm(type)];
+    if (!withParent || struct?.delimiter !== undefined) return struct?.delimiter;
+    return struct?.parent ? this._root.structs[norm(struct.parent)]?.delimiter : undefined;
+  }
+
+  /** The delimiter of the struct type of the blocks.json part with this name, if any (the assembler's partType) */
+  private partDelimiter(name: string): number | undefined {
+    if (!this._partTypes) {
+      this._partTypes = new Map();
+      for (const block of this._root.blocks) for (const part of block.parts) {
+        if (part.name && part.type) this._partTypes.set(part.name, part.type);
+      }
+    }
+    const type = this._partTypes.get(name);
+    return type ? this.structDelimiter(RomProcessingConstants.stripMarkers(type).name) : undefined;
   }
 
   private writeNumber(num: number): string[] {

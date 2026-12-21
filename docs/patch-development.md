@@ -340,6 +340,8 @@ For each part in the rewrite list:
 
 The target's size is updated by the bytes actually added or removed (delimiter sizes are measured, so Byte and Word delimiters are both handled).
 
+**Lists closed with `]!`.** Such a target has no delimiter of its own: it runs on into the next label (a shared tail), or it is an empty list that spells its delimiter as a value (`#FF`). Merging content that brings a delimiter (a `[ ... ]` struct list) is an **error**, because that delimiter would end the list early and cut the shared tail off. Close the merged list with `]!`, or replace the whole list with `Label!`. Without a delimiter the content is merged, and `+=` prints a warning: the entries land before the shared tail, or after a spelled delimiter, where they are never read. Closing the merged list with `]!` silences the warning.
+
 **Cursor.** Chained inserts that follow a `+=` override land after the target part; those following a `-=` override land before it.
 
 **Works on non-delimited blocks too.** With no delimiter on either side the objects are simply concatenated onto the head or tail of the target.
@@ -930,6 +932,7 @@ The rebuild will:
 |---------|-------|-----|
 | `Duplicate label in file: X` | A non-override label conflicts with an existing label | Rename the label, or add a `!` suffix if you intend to replace it |
 | `Patch X contains a rewrite that does not exist: Y` | Override suffix (`!`, `+`, `-`, `+=`, `-=`, `#`, or a `.verb` form) but label not found | Check spelling, verify the target part exists in extracted code |
+| `Patch X: 'Y+=' merges into 'Y', which is closed with ']!'` | The target list has no delimiter of its own | See [Head/Tail Merge](#headtail-merge---and-) |
 | Bank overflow / wrong address | `$&` reference to a different bank | Change to `$@` for cross-bank, or use `?BANK` to colocate |
 | Patch not appearing in output | All parts were rewrite/insert, no topmost content | Expected behavior — patch content lives inside target blocks |
 | Code assembled at wrong location | Missing `?BANK` for bank-sensitive code | Add `?BANK XX` directive |

@@ -181,6 +181,7 @@ export class RomProcessor {
             case 'tail':
               //Content is merged into the target block; the replacement part is consumed.
               //Chained inserts that follow land before (head) or after (tail) the target block.
+              RomProcessor.checkOpenList(patch, match, newPart, override.kind === 'tail');
               RomProcessor.insertAtEnd(match, newPart, override.kind === 'tail');
               if (override.kind === 'tail') dstIx++;
               continue;
@@ -201,6 +202,30 @@ export class RomProcessor {
         file.parts!.splice(dstIx++, 0, newPart);
         newPart.file = file;
       }
+    }
+  }
+
+  /**
+   * Guards a head/tail merge into a list closed with `]!`, which has no delimiter of its own: it either runs on into
+   * the next label (a shared tail) or spells its delimiter as a value (an empty list). A delimiter brought in by the
+   * replacement would end up at the end of the target and cut the shared tail off, so that is an error. Entries
+   * without one are merged; on the tail they land before the shared tail (or after a spelled delimiter), which is
+   * worth a warning unless the replacement is itself closed with `]!`.
+   */
+  private static checkOpenList(patch: ChunkFile, target: AsmBlock, replacement: AsmBlock, atTail: boolean): void {
+    if (!target.openList) return;
+    const where = `Patch ${patch.name}: '${replacement.label}' merges into '${target.label}', which is closed with ']!' (no delimiter of its own)`;
+    if (replacement.objList[replacement.objList.length - 1]?.isDelimiter) {
+      throw new Error(
+        `${where}. The delimiter of the merged list would end it early and cut off any list it runs on into. ` +
+        `Close the merged list with ']!', or replace the whole list with '${target.label}!'.`
+      );
+    }
+    if (atTail && !replacement.openList) {
+      console.warn(
+        `${where}: the entries land at the end of that label, before the list that follows it, or after the delimiter ` +
+        `if the list spells one. Close the merged list with ']!' if this is intended.`
+      );
     }
   }
 

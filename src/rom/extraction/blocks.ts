@@ -485,9 +485,15 @@ export class BlockReader {
         for (const part of chunkFile.parts) {
           const entryStarts = new Set<number>();
           const recordTypes = new Map<number, string>();
+          // a string type read before the pointers to its strings were seen: a string referenced from inside one
+          const stringTypes = new Set<string>();
           for (const entry of part.objList) {
             if (!(entry instanceof TableEntry)) continue;
             entryStarts.add(entry.location);
+            for (const o of Array.isArray(entry.object) ? entry.object : [entry.object]) {
+              const s = o as { string?: unknown; type?: { name?: string } };
+              if (s && typeof s === 'object' && typeof s.string === 'string' && s.type?.name) stringTypes.add(norm(s.type.name));
+            }
             const visit = (o: unknown) => {
               if (Array.isArray(o)) {
                 const end = getListDelimiter(o);
@@ -509,16 +515,17 @@ export class BlockReader {
             };
             if (Array.isArray(entry.object)) visit(entry.object);
           }
-          if (!recordTypes.size) continue;
+          if (!recordTypes.size && !stringTypes.size) continue;
 
           let split = false;
           const end = part.location + part.size;
           for (let i = firstAtOrAfter(part.location + 1); i < keys.length && keys[i] < end; i++) {
             const loc = keys[i];
             if (entryStarts.has(loc)) continue;
+            const registered = this._referenceManager.tryGetStruct(loc);
+            if (stringTypes.size && !registered.isSoft && stringTypes.has(norm(registered.chunkType!))) { split = true; break; }
             const recordType = recordTypes.get(loc);
             if (recordType === undefined) continue;
-            const registered = this._referenceManager.tryGetStruct(loc);
             // a record of a polymorphic list is named by its subtype: a pointer typed with the parent matches it too
             const registeredType = norm(registered.chunkType!);
             const parentType = this._root.structs[recordType]?.parent;

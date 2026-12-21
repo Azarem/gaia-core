@@ -175,8 +175,8 @@ export class StringProcessor {
 
     if(this.fixedStr) {
       let count = this.fixedStr - this.totalSize;
-      while(count--) this.memBuffer.push(stringType.terminator);
-    } else if (lastCmd === null || !lastCmd.halt) {
+      while(count--) this.memBuffer.push(stringType.terminator ?? 0);
+    } else if (stringType.terminator !== undefined && (lastCmd === null || !lastCmd.halt)) {
       this.memBuffer.push(stringType.terminator);
     }
 
@@ -189,8 +189,9 @@ export class StringProcessor {
     //   this.flushBuffer(stringType, true);
     // }
 
-    for (let y = 0, pix = 1; y < cmd.types.length; y++, pix++) {
-      switch (cmd.types[y]) {
+    const types = cmd.typesFor(parts.length > 1 ? parseInt(parts[1], 16) : undefined);
+    for (let y = 0, pix = 1; y < types.length; y++, pix++) {
+      switch (types[y]) {
         case MemberType.Byte:
           this.memBuffer.push(parseInt(parts[pix], 16));
           break;
@@ -218,7 +219,7 @@ export class StringProcessor {
           // Have to keep these for later since we don't have lookups yet
           //this.flushBuffer(stringType, false);
           this.context.currentBlock!.objList.push(parts[pix]);
-          this.context.currentBlock!.size += cmd.types[y] === MemberType.Offset ? 2 : 3;
+          this.context.currentBlock!.size += types[y] === MemberType.Offset ? 2 : 3;
           break;
       }
     }

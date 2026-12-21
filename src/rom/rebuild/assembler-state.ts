@@ -268,9 +268,12 @@ export class AssemblerState {
           // `]!` closes a list that stopped before its delimiter, where another entry starts: no delimiter
           const noDelimiter = this.context.lineBuffer[1] === '!';
           this.context.lineBuffer = this.context.lineBuffer.substring(noDelimiter ? 2 : 1).replace(/^[\s,\t]+/, '');
+          if (this.openBlock && this.openBlock === this.context.currentBlock) this.openBlock.openList = noDelimiter;
           if (noDelimiter) return;
 
-          this.delimiter = this.delimiter ?? this.emptyArrayDelimiter() ?? this.context.lastDelimiter;
+          // A typed array (a struct member) closes with its own struct's delimiter only; an untyped one takes it from
+          // the structs written in it
+          if (!this.dbStruct) this.delimiter = this.emptyArrayDelimiter() ?? this.context.lastDelimiter;
 
           // Apply delimiter if set
           if (this.delimiter != null) {
