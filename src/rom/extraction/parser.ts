@@ -79,7 +79,8 @@ export class TypeParser {
     // Parse raw values
     let mType = isPtr ? addrType : TypeParser.tryParseMemberType(fixedTypeName);
     if (mType !== null) {
-      fixedTypeName = isPtr ? fixedTypeName.substring(1) : '';
+      // a raw pointer type (`&DialogString!`) points at raw strings: the marker goes with the target type
+      fixedTypeName = isPtr ? fixedTypeName.substring(1) + (isRaw ? '!' : '') : '';
       const transform = this._blockReader._transformProcessor.getTransform();
       let result: any;
       if (mType === MemberType.Offset && transform !== undefined) mType = MemberType.Word;
@@ -351,7 +352,7 @@ export class TypeParser {
       //const resolvedTypeName = typeName[0] === '~' ? typeName.substring(1) : typeName;
       // If the location is not already in the reference table, add it
       //const referenceName = `${resolvedTypeName.toLowerCase()}_${adrs.toString()}`;
-      const referenceName = this._referenceManager.prefixName(`${typeName.replaceAll('-', '_').toLowerCase()}_${loc.toString(16).toUpperCase().padStart(6, '0')}`);
+      const referenceName = this._referenceManager.prefixName(`${typeName.replaceAll('-', '_').replace(/!$/, '').toLowerCase()}_${loc.toString(16).toUpperCase().padStart(6, '0')}`);
       this._referenceManager.tryAddName(loc, isSoft ? "~" + referenceName : referenceName);
     }
 

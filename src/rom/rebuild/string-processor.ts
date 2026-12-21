@@ -93,18 +93,14 @@ export class StringProcessor {
     //const shift = this.getShiftUp(stringType.shiftType);
     let lastCmd: DbStringCommand | null = null;
 
-    let fullMatch = false;
+    // A raw string (type marked `!`, such as a dictionary's own entries on ROM) is written as it is; any other
+    // string has every dictionary entry it contains replaced by the entry's command.
     if (!isRaw) {
       for(const dictionary of dictionaries) {
         let index : number;
         while((index = str.indexOf(dictionary.text)) >= 0) {
-          if(index === 0 && str.length === dictionary.text.length) {
-            fullMatch = true;
-            break;
-          }
           str = str.substring(0, index) + `[${(dictionary.id).toString(16).toUpperCase()}]` + str.substring(index + dictionary.text.length);
         }
-        if(fullMatch) break;
       }
     }
 

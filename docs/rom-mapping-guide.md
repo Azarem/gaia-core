@@ -1326,6 +1326,8 @@ Games may use dictionary compression for strings — common words and phrases st
 | `commandName` | The command name used in extracted text (e.g., `LU1`) |
 | `entries` | Array of strings indexed by the parameter byte — `[LU1:5]` inserts `entries[5]` |
 
+On rebuild, every dictionary entry found in a string is replaced by its command, including a string that is one entry and nothing else (such as a one-kanji name). The entries that a game stores as strings on ROM (the dictionary's own definitions) must therefore be typed raw with a trailing `!`, so they are written as they are: the pointer table that lists them is `&DialogString!`, and its target strings extract as `` `Attack `! ``. A dictionary whose entries are not stored as strings (e.g. kanji drawn from a font, as Robotrek JP's `K1`–`K3` or Romancing SaGa's `K`) needs no raw part.
+
 ### 7B.7 How strings appear in extracted ASM
 
 Each string type uses its unique delimiter character in the extracted output:

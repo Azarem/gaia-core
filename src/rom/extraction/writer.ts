@@ -236,7 +236,7 @@ export class BlockWriter {
         const isWram = addr.isWram;
         let label = '';
   
-        if (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK)) {
+        if (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK && (addr.isShort || (addr.bank & 0x7F) === 0))) {
           const offset = isWram ? addr.toInt() : addr.offset;
           label = this._root.mnemonics[offset];
           if (label) return (isWram && addr.isShort) ? `S_${label}` : (!isWram && !addr.isShort) ? `L_${label}` : label;
@@ -359,7 +359,7 @@ export class BlockWriter {
         const addr = obj as Address;
         const isWram = addr.isWram;
 
-        if (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK)) {
+        if (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK && (addr.isShort || (addr.bank & 0x7F) === 0))) {
           const offset = isWram ? addr.toInt() : addr.offset;
           const label = this._root.mnemonics[offset];
           if (label) {

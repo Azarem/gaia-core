@@ -125,6 +125,9 @@ export class BlockReader {
       offset = addr.toInt();
     }
     else if (!addr.isCodeBank || addr.offset >= 0x8000) return;
+    // A long address into the low area of a code bank other than $00/$80 (e.g. LDA $1E0000,X) is a table base reached with
+    // a large index, not the RAM/register the name stands for; its define would also clash with the $00 one
+    else if (!addr.isShort && (addr.bank & 0x7F) !== 0) return;
     else if (addr.isShort && !emitAll) return;
     else offset = addr.offset;
     
