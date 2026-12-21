@@ -1105,6 +1105,27 @@ Structs define the layout of repeated data records — tables where each row has
 | `discriminator` | Field index (0-based) used to distinguish subtypes |
 | `parent` | Parent struct name for polymorphic struct hierarchies |
 
+**Pointers into a struct table, and delimited lists.** A part typed with a struct is read as an array of records. A record that a pointer reaches (another record's field, code, or another table) starts a new labeled entry, even when the pointer is found only after the array was read, for example a record that points at itself or at a later record of the same table. The extractor reads such parts again (the log says `Re-read N parts for records referenced from inside their array`). For a delimited list, a pointer to a later record or to the delimiter itself (an empty tail list) cuts the list there. The cut list is written with `]!`, which the rebuild closes without a delimiter, because the ROM has none between the two lists. A list that runs to the end of its part without a delimiter is also written with `]!`, unless the byte right after the part is its delimiter (then `]` keeps writing that byte). An empty list that is an entry of its own (a shared empty tail, such as a table's "no entries" list) has no record to name its type, so the extractor writes its delimiter as a value and closes it with `]!`; no transform is needed:
+
+```asm
+chest_list_none [
+  #FF
+]!
+```
+
+An empty list written by hand as `[ ]` takes its delimiter from the struct type of the blocks.json part of the same name; otherwise it takes the delimiter of the last struct written before it.
+
+```asm
+event_list_052BB5 [
+  event_list < #$0000, #29, #00, #$DDE0, #D7 >
+]!
+
+event_list_052BBC [
+  event_list < #$5678, #1C, #01, #$0000, #00 >   ;00
+  ...
+]
+```
+
 ### 7.4 Polymorphic structs (meta-structs)
 
 IOG uses a **meta-struct** system for scene setup data. A discriminator byte determines which subtype to parse:

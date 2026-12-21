@@ -35,6 +35,18 @@ export class Assembler {
   public lineCount: number = 0;
   //public blockIndex: number = 0;
   public lastDelimiter?: number;
+  private partTypes?: Map<string, string>;
+
+  /** The type of the part declared in blocks.json under this name, if any */
+  public partType(name: string): string | undefined {
+    if (!this.partTypes) {
+      this.partTypes = new Map();
+      for (const block of this.root.blocks) for (const part of block.parts) {
+        if (part.name && part.type) this.partTypes.set(part.name, part.type);
+      }
+    }
+    return this.partTypes.get(name);
+  }
   public reqBank?: number;
   public eof: boolean = false;
   public strDelimRegex: RegExp;

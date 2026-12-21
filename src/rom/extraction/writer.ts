@@ -8,7 +8,10 @@ import {
   StructDef,
   StringWrapper,
   LocationWrapper,
-  Address
+  Address,
+  isListCut,
+  getListDelimiter,
+  BlockReaderConstants
 } from '../../types';
 import { DbRoot } from '../../database';
 import { BlockReader } from './blocks';
@@ -670,7 +673,22 @@ export class BlockWriter {
       if (showIndex) lines[lines.length - 1] += `   ;${i.toString(16).toUpperCase().padStart(2, '0')}`;
     }
 
-    lines.push(indent + ']');
+    // An empty list that is an entry of its own (for example the shared empty tail of a delimited table) has no
+    // record to name its struct type, so the rebuild cannot tell its delimiter: write the delimiter as a value and
+    // close with `]!`, so the rebuild writes exactly that.
+    const listDelimiter = arr.length === 0 && depth === 0 ? getListDelimiter(arr) : undefined;
+    const delimiter = listDelimiter
+      ? this._root.structs[listDelimiter.type.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase()]?.delimiter
+      : undefined;
+    if (delimiter !== undefined) {
+      lines.push(indent + '  ' + (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD
+        ? `#${delimiter.toString(16).toUpperCase().padStart(4, '0')}`
+        : `#${delimiter.toString(16).toUpperCase().padStart(2, '0')}`));
+      lines.push(indent + ']!');
+    } else {
+      // `]!`: the list stopped before its delimiter, at its part end or where another entry starts (see isListCut)
+      lines.push(indent + (isListCut(arr) ? ']!' : ']'));
+    }
     this._isInline = isInline;
     return lines;
   }

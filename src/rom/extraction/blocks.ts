@@ -16,6 +16,7 @@ import {
   BinType,
   AsmBlock,
   StatusFlags,
+  getListDelimiter,
 } from '../../types';
 import type { StringWrapper } from '../../types';
 import type { DbRoot } from '../../database';
@@ -461,6 +462,85 @@ export class BlockReader {
     }
   }
   /**
+   * A struct array is read in one pass, so a pointer to one of its records found after the record was read (a record
+   * that points at itself or at a later record of the same array, or at its delimiter: an empty tail list) gets no
+   * entry and no label. Reads such parts
+   * again: a record start that a struct of the same type is now registered at becomes the start of a new entry.
+   * Repeats while new references appear (a re-read registers the same pointers again, so it settles quickly).
+   */
+  private reprocessReferencedRecords(): void {
+    const norm = (n: string) => n.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase();
+
+    for (let pass = 0; pass < 8; pass++) {
+      const keys = [...this._referenceManager.structTable.keys()].sort((a, b) => a - b);
+      const firstAtOrAfter = (loc: number) => {
+        let lo = 0, hi = keys.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < loc) lo = mid + 1; else hi = mid; }
+        return lo;
+      };
+
+      let changed = 0;
+      for (const chunkFile of this._enrichedChunks) {
+        if (!chunkFile.parts?.length || chunkFile.compressed) continue;
+        for (const part of chunkFile.parts) {
+          const entryStarts = new Set<number>();
+          const recordTypes = new Map<number, string>();
+          for (const entry of part.objList) {
+            if (!(entry instanceof TableEntry)) continue;
+            entryStarts.add(entry.location);
+            const visit = (o: unknown) => {
+              if (Array.isArray(o)) {
+                const end = getListDelimiter(o);
+                if (end) recordTypes.set(end.location, norm(end.type));
+                for (const x of o) visit(x);
+                return;
+              }
+              const def = o as StructDef;
+              if (def && typeof def === 'object' && typeof def.location === 'number' && Array.isArray(def.parts) && typeof def.name === 'string') {
+                // a subtype picked by a leading discriminator starts at that discriminator: the record's location is
+                // after it (the parser hides the value)
+                const sub = this._root.structs[norm(def.name)];
+                const parent = sub?.parent ? this._root.structs[norm(sub.parent)] : undefined;
+                const hidden = parent?.discriminator === 0 && sub!.discriminator !== undefined
+                  && (sub!.discriminatorLogic ?? parent.discriminatorLogic ?? '=') === '='
+                  ? ((sub!.discriminatorSize ?? parent.discriminatorSize ?? 1) > 1 || sub!.discriminator >= 256 ? 2 : 1) : 0;
+                recordTypes.set(def.location - hidden, norm(def.name));
+              }
+            };
+            if (Array.isArray(entry.object)) visit(entry.object);
+          }
+          if (!recordTypes.size) continue;
+
+          let split = false;
+          const end = part.location + part.size;
+          for (let i = firstAtOrAfter(part.location + 1); i < keys.length && keys[i] < end; i++) {
+            const loc = keys[i];
+            if (entryStarts.has(loc)) continue;
+            const recordType = recordTypes.get(loc);
+            if (recordType === undefined) continue;
+            const registered = this._referenceManager.tryGetStruct(loc);
+            // a record of a polymorphic list is named by its subtype: a pointer typed with the parent matches it too
+            const registeredType = norm(registered.chunkType!);
+            const parentType = this._root.structs[recordType]?.parent;
+            if (registered.isSoft || (registeredType !== recordType && (parentType === undefined || norm(parentType) !== registeredType))) continue;
+            split = true;
+            break;
+          }
+          if (!split) continue;
+
+          this._currentChunk = chunkFile;
+          this._romDataReader.offset = chunkFile.base;
+          this._currentAsmBlock = part;
+          this.processPart(part);
+          changed++;
+        }
+      }
+      if (!changed) break;
+      console.log(`Re-read ${changed} parts for records referenced from inside their array`);
+    }
+  }
+
+  /**
    * Analyzes only assembly ChunkFiles (those with parts from DbBlocks)
    */
   private analyzeChunkFiles(): void {
@@ -476,6 +556,8 @@ export class BlockReader {
         this.processPart(asmBlock);
       }
     }
+
+    this.reprocessReferencedRecords();
 
     const oldState = this._referenceManager;
     const oldReader = this._romDataReader;

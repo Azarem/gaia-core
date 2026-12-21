@@ -14,6 +14,9 @@ import {
   Byte,
   Word, 
   CpuMode,
+  markListCut,
+  markListDelimiter,
+  BlockReaderConstants,
 } from '../../types';
 import type { DbStringType } from '../../database';
 import type { BlockReader } from './blocks';
@@ -231,6 +234,22 @@ export class TypeParser {
       if (nullValue !== undefined) break;
       if(single) break;
       if (maxItems !== undefined && objects.length >= maxItems) break;
+    }
+
+    // A list stopped before its delimiter, where the ROM has none: inside its part at a location another reference
+    // points at, or at the end of its part when the next byte is not the delimiter either (a part that ends just
+    // before its list's delimiter keeps `]`, so the rebuild still writes that byte).
+    const at = this._romDataReader.position;
+    const data = this._romDataReader.romData;
+    const delimiterFollows = delimiter !== undefined && (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD
+      ? (data[at] | (data[at + 1] << 8)) === delimiter
+      : data[at] === delimiter);
+    if (delimiter !== undefined && !single && !delReached
+      && (at >= this._blockReader._partEnd ? !delimiterFollows : this._referenceManager.containsStruct(at))) {
+      markListCut(objects);
+    }
+    if (delimiter !== undefined && !single && delReached) {
+      markListDelimiter(objects, this._romDataReader.position - (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD ? 2 : 1), parentType.name);
     }
 
     // If we have reached delimiter and at depth 0, note the struct

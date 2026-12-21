@@ -22,6 +22,9 @@ export class AssemblerState {
   private currentType?: string;
   private readonly context: Assembler;
   private readonly openTag?: string;
+  /** An untyped array: the block and its size when the array opened, to tell an empty array at its close */
+  private readonly openBlock?: AsmBlock;
+  private readonly openSize: number = 0;
 
   constructor(context: Assembler, structType?: string, openTag?: string, saveDelimiter: boolean = false) {
     this.context = context;
@@ -60,6 +63,25 @@ export class AssemblerState {
     if (saveDelimiter) {
       this.context.lastDelimiter = this.dbStruct?.delimiter ?? this.parentStruct?.delimiter;
     }
+
+    if (openTag === '[' && !this.dbStruct) {
+      this.openBlock = this.context.currentBlock;
+      this.openSize = this.context.currentBlock?.size ?? 0;
+    }
+  }
+
+  /**
+   * The delimiter of an empty untyped array whose label is a part declared in blocks.json with a delimited struct
+   * type. Nothing in the array names its type, and the delimiter of the last struct written before it may belong to
+   * another type, or be missing at the start of a block.
+   */
+  private emptyArrayDelimiter(): number | undefined {
+    const block = this.context.currentBlock;
+    if (!this.openBlock || block !== this.openBlock || block.size !== this.openSize || !block.label) return undefined;
+    const type = this.context.partType(block.label);
+    if (!type) return undefined;
+    const name = RomProcessingConstants.stripMarkers(type).name.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase();
+    return this.root.structs[name]?.delimiter;
   }
 
   private checkDisc(): void {
@@ -243,9 +265,12 @@ export class AssemblerState {
 
         // Array Close
         if (lineSymbol === ']') {
-          this.context.lineBuffer = this.context.lineBuffer.substring(1).replace(/^[\s,\t]+/, '');
+          // `]!` closes a list that stopped before its delimiter, where another entry starts: no delimiter
+          const noDelimiter = this.context.lineBuffer[1] === '!';
+          this.context.lineBuffer = this.context.lineBuffer.substring(noDelimiter ? 2 : 1).replace(/^[\s,\t]+/, '');
+          if (noDelimiter) return;
 
-          this.delimiter = this.delimiter ?? this.context.lastDelimiter;
+          this.delimiter = this.delimiter ?? this.emptyArrayDelimiter() ?? this.context.lastDelimiter;
 
           // Apply delimiter if set
           if (this.delimiter != null) {
