@@ -174,7 +174,7 @@ export class AddressingModeHandler {
     const address = new Address(bank, refLoc, reg.mode);
 
     if (address.isROM) {
-      const wrapper = new LocationWrapper(address.toLocation(), AddressType.Address);
+      const wrapper = new LocationWrapper(address.toLocation(), AddressType.Address, address.toInt());
       if (this.isJumpInstruction(mnemonic)) {
         this._blockReader.noteType(wrapper.location, 'Code', false, reg);
       }

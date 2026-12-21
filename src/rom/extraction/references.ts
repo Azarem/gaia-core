@@ -164,10 +164,12 @@ export class ReferenceManager {
     return undefined;
   }
 
-  public resolveName(location: number, type: AddressType, isBranch: boolean, block?: ChunkFile): string {
+  public resolveName(location: number, type: AddressType, isBranch: boolean, block?: ChunkFile, snes?: number): string {
     const prefix = Address.codeFromType(type);
     let name: string | undefined;
     let label: string | undefined;
+    let isFallback = false;
+    const referenced = location;
 
     // Handle rewrites first
     const rewrite = !block?.compressed ? this.root.rewrites[location] : undefined;
@@ -195,15 +197,35 @@ export class ReferenceManager {
       else {
         const closestReference = this.findClosestReference(location);
         if (closestReference) { name = closestReference.name; label = closestReference.label; location = closestReference.location; }
-        else name = this.createFallbackName(location);
+        else { name = this.createFallbackName(location); isFallback = true; }
       }
     }
 
     if (name[0] === '~') name = name.substring(1);
 
+    // A 3-byte reference with no label to point at: write the address the ROM encoded. The fallback name is a
+    // file-offset hex string, which the rebuild writer would read as a SNES address (wrong bank in HiROM).
+    if (isFallback && snes !== undefined && type === AddressType.Address && /^[0-9A-F]+$/.test(name)) {
+      return `${prefix || ''}${snes.toString(16).toUpperCase().padStart(6, '0')}`;
+    }
+
     const blockName = targetBlock && targetBlock.name !== block?.name && (targetBlock.location !== location || targetBlock.name !== name) ? targetBlock.name + '.' : '';
-    
-    return `${prefix || ''}${blockName}${name}${label || ''}`;
+
+    return `${prefix || ''}${blockName}${name}${label || ''}${this.bankMirrorSuffix(referenced, type, snes)}`;
+  }
+
+  /**
+   * Bank-mirror suffix for a 3-byte reference (`.b00`, `.b40`, `.b80`, `.bC0`). The SNES reaches every ROM bank
+   * through several mirrors; the rebuild writer derives the bank byte from the label's ROM location
+   * (`Address.fromLocation`). When the game encoded another mirror, the suffix tells the writer which high bits
+   * (bank & $C0) to keep, so the rebuild is byte-exact. Empty when the writer's choice already matches.
+   */
+  public bankMirrorSuffix(location: number, type: AddressType, snes?: number): string {
+    if (snes === undefined || type !== AddressType.Address) return '';
+    const written = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).bank;
+    const encoded = (snes >> 16) & 0xFF;
+    if ((written & 0xC0) === (encoded & 0xC0)) return '';
+    return `${RomProcessingConstants.BANK_MIRROR_SUFFIX}${(encoded & 0xC0).toString(16).toUpperCase().padStart(2, '0')}`;
   }
 
   public findClosestReference(location: number): { name: string; label: string; location: number } | undefined {

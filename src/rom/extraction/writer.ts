@@ -230,7 +230,7 @@ export class BlockWriter {
     switch (this.getObjectType(obj)) {
       case ObjectType.LocationWrapper:
         const lw = obj as LocationWrapper;
-        return this._referenceManager.resolveName(lw.location, lw.type, isBranch, this._currentBlock);
+        return this._referenceManager.resolveName(lw.location, lw.type, isBranch, this._currentBlock, lw.snes);
       case ObjectType.Address:
         const addr = obj as Address;
         const isWram = addr.isWram;
@@ -352,7 +352,7 @@ export class BlockWriter {
 
       case ObjectType.LocationWrapper:
         const lw = obj as LocationWrapper;
-        objLines = [this._referenceManager.resolveName(lw.location, lw.type, isBranch, this._currentBlock)];
+        objLines = [this._referenceManager.resolveName(lw.location, lw.type, isBranch, this._currentBlock, lw.snes)];
         break;
 
       case ObjectType.Address:

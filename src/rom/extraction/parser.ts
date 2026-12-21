@@ -292,7 +292,7 @@ export class TypeParser {
 
     if(hasOffset) offset -= this._romDataReader.offset!;
 
-    let adrs: Address;
+    let adrs: Address | undefined;
     let loc: number;
     if(addrType === AddressType.Location || hasOffset) {
       loc = offset | (bank! << 16);
@@ -355,7 +355,8 @@ export class TypeParser {
       this._referenceManager.tryAddName(loc, isSoft ? "~" + referenceName : referenceName);
     }
 
-    return new LocationWrapper(loc, addrType);
+    // keep the encoded SNES address of 3-byte pointers so the bank mirror survives the rebuild
+    return new LocationWrapper(loc, addrType, addrType === AddressType.Address && adrs ? adrs.toInt() : undefined);
   }
 
   private parseCode(reg: Registers): Op[] {

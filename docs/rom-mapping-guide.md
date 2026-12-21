@@ -1856,6 +1856,10 @@ The assembler uses sigils to encode address reference sizes:
 | `&Code` | 2 bytes | COP operand — offset in current script bank |
 | `@Code` / `Address` | 3 bytes | COP operand — far pointer |
 
+#### Bank-mirror suffix on 3-byte references
+
+The SNES reaches each ROM bank through several mirrors (HiROM: `$C0`–`$FF`, `$80`–`$BF` for the upper 32 KB, `$00`–`$3F` for the upper 32 KB). The rebuild writer derives the bank byte of a `@` reference from the label's ROM location (`Address.fromLocation`: in HiROM `$C0+` for the lower 32 KB of a bank, `$80+` for the upper 32 KB in FastROM). When the game encoded another mirror, the extractor appends `.bXX`, where `XX` is the original bank byte AND `$C0` (`00`, `40`, `80` or `C0`): `JSL $@chunk_000000.code_002DE8.bC0`, `LDA $@data_010000.table_016F39+4.b00`. The writer keeps the bank number from the label and takes the high two bits from the suffix, so the reference stays byte-exact and still follows the label if it moves. The suffix appears only where the writer's own choice differs, so existing extractions that already rebuild identically get none. A 3-byte reference that has no label to point at is written as the encoded SNES address (`$@C16F39`), not as a file-offset hex string.
+
 #### Address type sigils (used internally and in labels.json output)
 
 The engine uses additional sigils for specific address resolution types:

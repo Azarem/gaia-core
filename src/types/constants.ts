@@ -58,6 +58,9 @@ export class RomProcessingConstants {
   // Character arrays for parsing
   public static readonly WHITESPACE = [' ', '\t'];
   public static readonly OPERATORS = ['-', '+'];
+  /** Bank-mirror suffix of a 3-byte reference: `$@label.bC0` keeps bank & $C0 = $C0 (see ReferenceManager.bankMirrorSuffix). */
+  public static readonly BANK_MIRROR_SUFFIX = '.b';
+  public static readonly BANK_MIRROR_REGEX = /\.b([0-9A-F]{2})$/;
   public static readonly COMMA_SPACE = [',', ' ', '\t'];
   public static readonly ADDRESS_SPACE = ['@', '&', '^', '#', '$', '%', '*', '!'];
   public static readonly SYMBOL_SPACE = [',', ' ', '\t', '<', '>', '(', ')', ':', '[', ']', '{', '}', '`', '~', '|'];

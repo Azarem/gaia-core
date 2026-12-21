@@ -392,8 +392,16 @@ export class RomWriter {
               label = label.substring(ix);
             }
 
+            // bank-mirror suffix ($@label.bC0): high bits of the bank byte the original ROM used
+            let bankMirror: number | null = null;
+            const mirrorMatch = RomProcessingConstants.BANK_MIRROR_REGEX.exec(label);
+            if (mirrorMatch) {
+              bankMirror = parseInt(mirrorMatch[1], 16) & 0xC0;
+              label = label.substring(0, label.length - mirrorMatch[0].length);
+            }
+
             let loc: number;
-            const isRelative = parentOp && 
+            const isRelative = parentOp &&
               (parentOp.mode === 'PCRelative' || 
                parentOp.mode === 'PCRelativeLong');
 
@@ -514,6 +522,7 @@ export class RomWriter {
             } else if(!isRelative && type !== AddressType.Location) {
               const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode);
               loc = address.toInt();
+              if (bankMirror !== null) loc = (loc & 0x3FFFFF) | (bankMirror << 16);
             }
 
             switch (type) {
