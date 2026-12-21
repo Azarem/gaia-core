@@ -355,6 +355,9 @@ export class DbRootUtils {
         const sourceFile = root.files.find(x => x.name === entry.name && x.type === type.name);
         if (sourceFile) {
           chunkFile.location = sourceFile.start;
+          chunkFile.originalLocation = sourceFile.start;
+          chunkFile.originalSize = sourceFile.end - sourceFile.start;
+          chunkFile.crossPage = sourceFile.crossPage;
           chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
           chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
           chunkFile.base = sourceFile.base ?? chunkFile.base;
@@ -363,6 +366,8 @@ export class DbRootUtils {
           const sourceBlock = root.blocks.find(x => x.name === entry.name);
           if(sourceBlock) {
             chunkFile.location = sourceBlock.parts[0].start;
+            chunkFile.originalLocation = sourceBlock.parts[0].start;
+            chunkFile.originalSize = sourceBlock.parts[sourceBlock.parts.length - 1].end - sourceBlock.parts[0].start;
             chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
             chunkFile.base = sourceBlock.base ?? chunkFile.base;
           }

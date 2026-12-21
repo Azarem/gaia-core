@@ -34,6 +34,11 @@ export class ChunkFile {
   isFile: boolean;
   struct?: string;
   sizeHeader?: number;
+  /** Location and size in the original ROM (files.json start/end, or a block's first part start/last part end); used by pinnedLayout. */
+  originalLocation?: number;
+  originalSize?: number;
+  /** From files.json: the file may span a 32 KB page boundary at its original location. */
+  crossPage?: boolean;
 
   constructor(type: DbFileType, name: string, size: number = 0, location: number = 0) {
     this.type = type;

@@ -26,4 +26,6 @@ export interface DbConfig {
   oddLocationBase?: number;
   oddLocationSpan?: number;
   emitLineTracking?: boolean;
+  /** Opt-in: every file and block whose rebuilt size equals its original size stays at its original location; the others are packed into the space left. */
+  pinnedLayout?: boolean;
 } 

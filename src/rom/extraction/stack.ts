@@ -1,5 +1,5 @@
 import { Registers } from '../../assembly';
-import { StatusFlags } from '../../types';
+import { Address, MemoryMapMode, StatusFlags } from '../../types';
 import type { BlockReader } from './blocks';
 
 /**
@@ -26,16 +26,18 @@ export class StackOperations {
         break;
         
       case 'PHK':
-        this._registers.stack.push((this._blockReader._romDataReader.position >> 16) | 0x80);
+        // The bank of the code being read: LoROM banks are 32 KB (position >> 15), HiROM banks 64 KB
+        this._registers.stack.push(Address.resolveBank(this._blockReader._romDataReader.position, this._registers.mode) | 0x80);
         break;
         
       case 'PHB':
-        this._registers.stack.push(this._registers.value['dataBank'] ?? 0x81);
+        this._registers.stack.push(this._registers.value['dataBank'] ?? this._blockReader._root.config.defaultBank ?? 0x81);
         break;
         
       case 'PLB':
         let bank = this._registers.stack.popByte();
-        if (bank === 0) bank = 0x81;
+        // HiROM bank $00 has no ROM below $8000, so $00 stands for the default $81; in LoROM bank $00 is ROM bank 0
+        if (bank === 0 && this._registers.mode !== MemoryMapMode.Lo) bank = 0x81;
         this._registers.value['dataBank'] = bank;
         break;
         

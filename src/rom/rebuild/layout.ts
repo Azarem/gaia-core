@@ -53,6 +53,7 @@ export class RomLayout {
   }
 
   public organize(): number {
+    if (this.config.pinnedLayout) return this.organizePinned();
     let stripeSfx = false;
     let page: number;
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80 
@@ -167,6 +168,94 @@ export class RomLayout {
     }
 
     return page;
+  }
+
+  /**
+   * config.pinnedLayout (opt-in): a file or block whose size is unchanged keeps its original location
+   * (files.json start, or a block's first part); a file may span a 32 KB page boundary there only when
+   * files.json marks it crossPage. Everything else is packed, page by page, into the space left between
+   * the pinned ranges, with the same search as organize().
+   */
+  private organizePinned(): number {
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    if (this.sfxFiles.length) throw new Error('pinnedLayout does not support packed sfx (sfxPack Sequential/Striped) yet');
+    const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80
+      : this.config.memoryMode === MemoryMapMode.ExHi ? 0x100
+      : 0x40;
+
+    // Ranges no packed file may use: the internal header, then every pinned file
+    const reserved: [number, number][] = [];
+    const header = this.config.memoryMode === MemoryMapMode.Lo ? PAGE
+      : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
+    if (header) reserved.push([header - RomProcessingConstants.SNES_HEADER_SIZE, header]);
+
+    const candidates = this.unmatchedFiles
+      .filter(f => f.originalLocation !== undefined && f.originalSize === f.size)
+      .sort((a, b) => a.originalLocation! - b.originalLocation!);
+    const pinned = new Set<ChunkFile>();
+    let lastEnd = 0;
+    for (const f of candidates) {
+      const start = f.originalLocation!, end = start + f.size;
+      if (!f.crossPage && (start >> 15) !== ((end - 1) >> 15)) continue;
+      if (start < lastEnd) continue;
+      if (reserved.some(([a, b]) => start < b && end > a)) continue;
+      f.location = start;
+      pinned.add(f);
+      reserved.push([start, end]);
+      lastEnd = end;
+    }
+    reserved.sort((a, b) => a[0] - b[0]);
+    const maxEnd = reserved.reduce((m, r) => Math.max(m, r[1]), 0);
+    const rest = this.unmatchedFiles.filter(f => !pinned.has(f));
+    this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...rest);
+    console.log(`Pinned layout: ${pinned.size} files at their original location, ${rest.length} to place`);
+
+    let page: number;
+    for (page = 0; page < maxPages; page++) {
+      const pageStart = page * PAGE, pageEnd = pageStart + PAGE;
+      if (this.unmatchedFiles.length === 0 && pageStart >= maxEnd) break;
+      if (this.unmatchedFiles.length === 0) continue;
+
+      this.currentUpper = this.config.memoryMode === MemoryMapMode.Lo || (page & 1) !== 0;
+      this.currentBank = this.config.memoryMode === MemoryMapMode.Lo ? page : (page >> 1);
+
+      // free gaps of this page between the reserved ranges
+      let pos = pageStart;
+      const gaps: [number, number][] = [];
+      for (const [a, b] of reserved) {
+        if (b <= pos || a >= pageEnd) continue;
+        if (a > pos) gaps.push([pos, a]);
+        pos = Math.max(pos, b);
+      }
+      if (pos < pageEnd) gaps.push([pos, pageEnd]);
+
+      for (const [gapStart, gapEnd] of gaps) {
+        if (this.unmatchedFiles.length === 0) break;
+        this.bestDepth = 0;
+        this.bestRemain = gapEnd - gapStart;
+        this.bestOffset = 0;
+        this.testDepth(0, this.bestDepth, this.bestRemain, true);
+        this.bestOffset = this.bestDepth;
+        this.testDepth(0, this.bestDepth, this.bestRemain, false);
+
+        let position = gapStart;
+        for (let i = 0; i < this.bestDepth;) {
+          const file = this.unmatchedFiles[this.bestResult[i++]];
+          file.location = position;
+          console.log(`  ${position.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
+          position += file.size;
+        }
+        if (this.bestDepth) console.log(`Gap ${gapStart.toString(16).toUpperCase().padStart(6, '0')} matched with ${this.bestDepth} files ${this.bestRemain} remaining`);
+        this.commitPage();
+      }
+    }
+
+    if (this.unmatchedFiles.length > 0) {
+      const names = this.unmatchedFiles.map(x => x.name).join('\r\n');
+      throw new Error(`Unable to match ${this.unmatchedFiles.length} files\r\n${names}`);
+    }
+
+    return Math.max(page, Math.ceil(maxEnd / PAGE));
   }
 
   private testDepth(startIndex: number, depth: number, remain: number, asmMode: boolean): boolean {

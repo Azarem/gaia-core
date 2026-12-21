@@ -149,6 +149,7 @@ my-game-baserom/
 | `gameTitle` | 21-character internal title (padded with spaces) | Header bytes $FFC0–D4/$7FC0–D4 |
 | `gameVersion` | Version number (usually 0) | Header byte $FFDB/$7FDB |
 | `compression` | Compression algorithm (`"QuintetLZ"`, `"None"`, etc.) | Game-specific; analyze compressed data blocks |
+| `pinnedLayout` | Optional, opt-in. `true`: on rebuild every file and block whose size is unchanged stays at its original location (`files.json` start, or a block's first part); files and blocks whose size changed are packed into the space left, page by page. Default (absent or `false`): the packer places everything freely. | Use when data must stay where the original ROM had it, e.g. a HiROM baserom whose data moves from blocks to `files.json` |
 | `nativeCop` | Label name for the COP vector handler | Native COP vector at $FFE4 (HiROM) |
 | `nativeNmi` | Label name for the NMI handler | Native NMI vector at $FFEA |
 | `nativeIrq` | Label name for the IRQ handler | Native IRQ vector at $FFEE |
@@ -454,6 +455,7 @@ Setting `"uncompress": true` in `config.json` tells the engine to decompress ass
 | `type` | Yes | Type name from `fileTypes.json` (e.g., `"Bitmap"`, `"Tilemap"`, `"Palette"`) |
 | `compressed` | No | Override the type's default compression setting (`true`/`false`) |
 | `upper` | No | Set `true` for data in the upper half of a bank ($8000–$FFFF offset within the bank). Used for `BitmapRaw` in HiROM games |
+| `crossPage` | No | Opt-in. `true` lets the file span a 32 KB page boundary at its original location. Only honoured with `config.json` `pinnedLayout`; without it (or when the file's size changed) the file must fit inside one page |
 | `base` | No | Override the VRAM base tile offset for spritemaps |
 
 #### Extraction output

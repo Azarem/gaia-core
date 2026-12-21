@@ -12,6 +12,8 @@ export class DbFile {
   public scene?: string;
   public base?: number;
   public struct?: string;
+  /** Opt-in: the file may span a 32 KB page boundary when it is placed at its original location (pinnedLayout). */
+  public crossPage?: boolean;
 
   constructor(data: Partial<DbFile>) {
     if(!data.name) throw new Error('Name is required');
@@ -29,6 +31,7 @@ export class DbFile {
     this.scene = data.scene || undefined;
     this.base = data.base ?? undefined;
     this.struct = data.struct ?? undefined;
+    this.crossPage = data.crossPage ?? undefined;
   }
 } 
 

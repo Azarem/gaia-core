@@ -272,7 +272,8 @@ export class AddressingModeHandler {
       }
       operands.push(wrapper);
     } else {
-      operands.push(addr);
+      // PEA of a value that is not a ROM address (a constant): write the operand as encoded, not the return address + 1
+      operands.push(isPush ? new Address(resolvedBank, refLoc - 1, registers.mode, true) : addr);
     }
   }
 

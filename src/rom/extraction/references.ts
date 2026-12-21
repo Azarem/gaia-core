@@ -209,6 +209,12 @@ export class ReferenceManager {
       return `${prefix || ''}${snes.toString(16).toUpperCase().padStart(6, '0')}`;
     }
 
+    // A 2-byte reference with no label to point at: write the operand the ROM encoded (its low 16 bits). The fallback
+    // name is a file-offset hex string, which the rebuild writer would read as a 3-byte address.
+    if (isFallback && type === AddressType.Offset && /^[0-9A-F]+$/.test(name)) {
+      return Address.fromLocation(referenced, this.root.config.memoryMode, this.root.config.cpuMode).offset.toString(16).toUpperCase().padStart(4, '0');
+    }
+
     const blockName = targetBlock && targetBlock.name !== block?.name && (targetBlock.location !== location || targetBlock.name !== name) ? targetBlock.name + '.' : '';
 
     return `${prefix || ''}${blockName}${name}${label || ''}${this.bankMirrorSuffix(referenced, type, snes)}`;
