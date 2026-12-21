@@ -86,7 +86,10 @@ export class RomWriter {
 
     for (const part of header.parts) {
       let type = part.type;
-      let value = part.value ?? values[part.name] ?? (type === 'string' ? '' : 0);
+      // config.json overrides a part's default value; a number given in config.json (or as the default) is written as is
+      const configValue = values[part.name];
+      let value = configValue ?? part.value ?? (type === 'string' ? '' : 0);
+      const rawNumber = typeof value === 'number' && (configValue !== undefined || part.value !== undefined);
       let size = part.size;
 
       if(!size) {
@@ -131,7 +134,9 @@ export class RomWriter {
           } else if(typeof value === 'number') {
             location = value;
           }
-          value = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).toInt();
+          // a label resolves to its address; a number from config.json ("nativeAbort": 63232) is the vector word itself
+          if(!rawNumber || typeof value === 'string')
+            value = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).toInt();
 
         case 'word':
           buf[pos] = value & 0xFF;

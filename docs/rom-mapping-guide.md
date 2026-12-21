@@ -153,6 +153,8 @@ my-game-baserom/
 | `nativeNmi` | Label name for the NMI handler | Native NMI vector at $FFEA |
 | `nativeIrq` | Label name for the IRQ handler | Native IRQ vector at $FFEE |
 | `emulationReset` | Label name for the reset vector | Emulation reset vector at $FFFC |
+| `nativeBrk`, `nativeAbort`, `emulationCop`, `emulationAbort`, `emulationNmi`, `emulationBrk` | Label names of the other vectors. Any vector field may instead be an integer, written as the vector word itself (`"nativeAbort": 63232` writes `$F700`) | $FFE6, $FFE8, $FFF4, $FFF8, $FFFA, $FFFE. **A vector whose label does not exist is written as 0 and the rebuilt ROM will not boot** if that vector is used: check the rebuilt vector table after the first rebuild. |
+| `vectorFFE0`, `vectorFFE2`, `vectorFFEC`, `vectorFFF0`, `vectorFFF2`, `vectorFFF6` | Optional: the six unused vector words (default 0) | Some games fill them (Brain Lord: `$F700`); set them to keep the rebuild byte-exact. |
 | `sfxLocation` | ROM address where SFX data starts | Game-specific analysis |
 | `sfxCount` | Number of SFX entries | Game-specific analysis |
 
