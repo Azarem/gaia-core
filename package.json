@@ -7,6 +7,9 @@
   "main": "dist/index.cjs",
   "types": "dist/index.d.cts",
   "module": "dist/index.mjs",
+  "engines": {
+    "node": ">=24"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -23,6 +26,7 @@
     "publish": "tsdown && npm publish --access public"
   },
   "devDependencies": {
+    "@types/node": "^24.0.0",
     "tsdown": "^0.23.0",
     "typescript": "^6.0.3"
   },
