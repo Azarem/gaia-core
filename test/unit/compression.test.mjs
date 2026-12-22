@@ -1,8 +1,8 @@
-// WordRLE and the choice of the algorithm per file.
+// WordRLE, PlaneRLE and the choice of the algorithm per file.
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChunkFile, DbFile, DbFileType, QuintetLZ, WordRLE, resolveCompression } from '../../dist/index.mjs';
+import { ChunkFile, DbFile, DbFileType, QuintetLZ, WordRLE, PlaneRLE, resolveCompression } from '../../dist/index.mjs';
 
 const words = (...w) => new Uint8Array(w.flatMap((x) => [x & 0xFF, x >> 8]));
 
@@ -42,4 +42,33 @@ test('a file type names its algorithm, a file can name another', () => {
   chunk.enrichWithRawDataFromDbFile(file({}), rom, undefined);
   assert.deepEqual(chunk.rawData, words(3, 3));
   assert.throws(() => new ChunkFile(type, 'a').enrichWithRawDataFromDbFile(file({ compression: 'Nope' }), rom, undefined), /Unknown compression/);
+});
+
+test('PlaneRLE expands the five sections of a map', () => {
+  // every cell: high byte bit 7 and bits 2-4 = 5, low byte 0x21
+  const packed = [
+    0xFF, 0xFF, 72,          // plane 7: 72 bytes of FF
+    0x00, 0x00, 72,          // plane 6: zeros
+    0xD2, 0x40,              // nibbles: 1 101 = 5 repeated, count 0x240 (576)
+  ];
+  const map = new Uint8Array(1152);
+  for (let i = 0; i < 576; i++) { map[i * 2] = 0x21; map[i * 2 + 1] = 0x80 | (5 << 2); }
+  const codec = new PlaneRLE();
+  const out = codec.compact(map);
+  assert.deepEqual([...out.slice(0, 8)], packed);
+  assert.deepEqual(codec.expand(out), map);
+  assert.equal(out[out.length - 1], 0);
+});
+
+test('PlaneRLE takes nibble runs of 4 or more and refuses what it cannot store', () => {
+  const map = new Uint8Array(1152);
+  for (let i = 0; i < 3; i++) map[i * 2 + 1] = 1 << 2;   // a run of 3: three single nibbles
+  const codec = new PlaneRLE();
+  const out = codec.compact(map);
+  assert.deepEqual(codec.expand(out), map);
+  assert.ok(out.includes(0x11));                         // 0001 0001: two single cells of 1
+  map[1] = 0x02;
+  assert.throws(() => codec.compact(map), /bit 1 or 5/);
+  assert.throws(() => codec.compact(new Uint8Array(10)), /1152 bytes/);
+  assert.throws(() => codec.expand(new Uint8Array([0xFF])), /ends early/);
 });

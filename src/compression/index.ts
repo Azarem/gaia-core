@@ -1,13 +1,16 @@
 import { ICompressionProvider } from '../types/compression';
 import { QuintetLZ } from './QuintetLZ';
 import { WordRLE } from './WordRLE';
+import { PlaneRLE } from './PlaneRLE';
 
 export * from './QuintetLZ';
 export * from './WordRLE';
+export * from './PlaneRLE';
 
 export const CompressionAlgorithms = {
     'QuintetLZ': () => new QuintetLZ(),
     'WordRLE': () => new WordRLE(),
+    'PlaneRLE': () => new PlaneRLE(),
 } as Record<string, () => ICompressionProvider>;
 
 /**
