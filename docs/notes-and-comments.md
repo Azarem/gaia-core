@@ -1291,7 +1291,7 @@ plans/extracted-audit/
 
 ### Extraction hygiene: stale sweep and completeness marker
 
-Implemented in `gaia-iog-baserom` (`src/extract-state.ts`, called from `extract()` / `extractJP()` and `rebuild()` / `rebuildJp()` in `src/index.ts`).
+Implemented in gaia-core (`src/project/extract-state.ts`: `extractWithSweep`, `assertExtractComplete`, `readExtractState`); baseroms that were not moved over yet still have their own copy in `src/extract-state.ts`. Called from `extract()` / `extractJP()` and `rebuild()` / `rebuildJp()` in `src/index.ts`).
 
 `npm run extract`, `extract:lt` and `extract-jp` no longer delete the output folder first. The old `rm -rf extracted/* && ...` failed with "Device or resource busy" whenever a process held a directory open, deleted part of the tree and skipped the extraction. Instead:
 
