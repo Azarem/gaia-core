@@ -127,7 +127,6 @@ export class StringProcessor {
 
   private processString(str: string, typeChar: string, isRaw: boolean): void {
     const stringType = this.stringCharLookup[typeChar];
-    const cmdLookup = stringType.commands;
     let currentLayer = stringType.layers[0];
 
     //const charMap = stringType.characterMap;
@@ -160,11 +159,11 @@ export class StringProcessor {
           continue;
         }
 
-        const cmd = cmdLookup[parts[0]];
-        if (cmd) {
-          lastCmd = cmd;
+        const use = stringType.resolveCommand(parts);
+        if (use) {
+          const cmd = lastCmd = use.command;
           this.memBuffer.push(cmd.id);
-          this.processStringCommand(cmd, stringType, parts);
+          this.processStringCommand(cmd, stringType, [cmd.name, ...use.operands]);
           continue;
         }
 
@@ -223,7 +222,10 @@ export class StringProcessor {
     //   this.flushBuffer(stringType, true);
     // }
 
-    const types = cmd.typesFor(parts.length > 1 ? parseInt(parts[1], 16) : undefined);
+    const types = cmd.operandTypes((ix) => parseInt(parts[ix + 1], 16));
+    // the count is an operand of its own, so a list that was edited without it would give a broken string
+    if (cmd.counted && !types.includes(MemberType.Binary) && types.length !== parts.length - 1)
+      throw new Error(`String command [${parts[0]}:${parts.slice(1).join(',')}]: its count asks for ${types.length} operands, not ${parts.length - 1}`);
     for (let y = 0, pix = 1; y < types.length; y++, pix++) {
       switch (types[y]) {
         case MemberType.Byte:

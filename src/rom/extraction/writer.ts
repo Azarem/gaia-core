@@ -619,9 +619,9 @@ export class BlockWriter {
         if (str[six] === '[' || str[six] === '{') {
           const eix = str.indexOf(str[six] === '[' ? ']' : '}', six);
           const parts = str.substring(six + 1, eix).split(/[,: ]/);
-          const cmd = stringObj.type.commands[parts[0]];
-          if(cmd) {
-            mix += cmd.operandSize(parts.length > 1 ? parseInt(parts[1], 16) : undefined) ?? parts.length - 1;
+          const use = stringObj.type.resolveCommand(parts);
+          if(use) {
+            mix += use.command.operandSize((ix) => parseInt(use.operands[ix], 16)) ?? use.operands.length;
           } else {
             mix += parts.length - 1;
           }

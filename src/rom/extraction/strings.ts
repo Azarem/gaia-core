@@ -34,7 +34,8 @@ export class StringReader {
     builder.push(cmd.name);
 
     let first = true;
-    let types = cmd.types ?? [];
+    const start = this._romDataReader.position;
+    const types = cmd.operandTypes((_, offset) => this._romDataReader.romData[start + offset]);
     for (let ti = 0; ti < types.length; ti++) {
       const t = types[ti];
       builder.push(first ? ":" : ",");
@@ -43,7 +44,15 @@ export class StringReader {
       switch (t) {
         case MemberType.Byte: {
           const value = this._romDataReader.readByte();
-          if (ti === 0 && cmd.subTypes) types = cmd.typesFor(value);
+          if (ti === 0) {
+            const subName = cmd.subNames?.[value.toString()];
+            if (subName) {
+              // the name stands for the command and this operand: it takes the place of the command name and the separator
+              builder.splice(-2, 2, subName);
+              first = true;
+              break;
+            }
+          }
           builder.push(value.toString(16).toUpperCase());
           break;
         }
@@ -85,7 +94,7 @@ export class StringReader {
   /** Whether the operands of a command just read would run past the part end or over a referenced location */
   private operandsCrossEntry(cmd: DbStringCommand): boolean {
     const at = this._romDataReader.position;
-    const size = cmd.operandSize(this._romDataReader.romData[at]);
+    const size = cmd.operandSize((_, offset) => this._romDataReader.romData[at + offset]);
     if (size === undefined) return false; // Binary runs to its own delimiter
     if (at + size > this._blockReader._partEnd) return true;
     for (let i = 0; i < size; i++) if (this._blockReader._referenceManager.containsStruct(at + i)) return true;

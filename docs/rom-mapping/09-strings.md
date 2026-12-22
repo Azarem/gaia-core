@@ -50,15 +50,45 @@ If two bytes show the same character, the rebuild can produce only one of them. 
 | Property | Meaning |
 |---|---|
 | `id` | Command byte |
-| `types` | Operands: basic types and pointers |
+| `types` | Operands: basic types and pointers, or counted ones, `Type[@N]` |
 | `halt` | The string ends here |
 | `delimiter` | End byte of a `Binary` operand |
 | `newline` | Starts a new line in the `.asm`; changes nothing in the ROM |
 | `subTypes` | More operands, chosen by the first operand (decimal keys) |
+| `subNames` | Names for values of the first operand (decimal keys). The first operand must be a `Byte` |
 
 ```json
 "S": { "id": 64, "types": ["Byte"], "subTypes": { "7": ["Byte", "Byte"], "17": ["Byte"] } }
 ```
+
+With `subNames`, a two-byte command shows as one word. Values without a name stay numbers, and operands from `subTypes` follow the name:
+
+```json
+"FN": { "id": 246, "types": ["Byte"], "subTypes": { "106": ["Byte", "Address"] }, "subNames": { "90": "WalkUp", "106": "GoTo" } }
+```
+
+| Bytes | Text |
+|---|---|
+| `F6 5A` | `[WalkUp]` |
+| `F6 5B` | `[FN:5B]` |
+| `F6 6A FF …` | `[GoTo:FF,@label]` |
+
+A name consists of letters, digits and `_`, does not start with a digit, and is used only once in the string type, command names included. The numbered form `[FN:5A]` still assembles.
+
+An operand that repeats is written `Type[@N]`, as in a struct ([07](07-data-structs.md#counted-members)): operand N, counted from 0, says how often. N must be an earlier `Byte`, and the repeated type must have a fixed size:
+
+```json
+"WALK": { "id": 74, "types": ["Byte", "Byte", "Byte[@1]"] }
+```
+
+| Bytes | Text |
+|---|---|
+| `4A 20 03 01 02 03` | `[WALK:20,3,1,2,3]` |
+| `4A 20 00` | `[WALK:20,0]` |
+
+It also works in `subTypes`, where N counts over all operands, the first one included. When you add an item, change the count too: a count that does not fit its list stops the rebuild.
+
+**A wrong operand size does not change the SHA-1.** The bytes after it are read as text or as other commands, and those rebuild to the same bytes. So take sizes from the handler code, and look at what follows each command: a "command" that only occurs right after another one is often an operand.
 
 A command whose operands would run into the next string or past the part is written as its byte alone, for example `[40]`.
 
