@@ -1,0 +1,100 @@
+# 04 Workflow and gates
+
+## Order of work
+
+| # | Phase | Result | Page |
+|---|---|---|---|
+| 0 | Setup or migration | Repository runs | 01, 02 |
+| 1 | Baseline: everything `Binary` | Recorded SHA-1, ROM boots | 04 |
+| 2 | Research and scene list | `docs/walkthrough/`, `groups.json` | 05 |
+| 3 | Boot, main loop, code/data log, warp sweep | Code ranges | 03, 06 |
+| 4 | Text | String types, readable text | 09 |
+| 5 | Compression and assets | `files.json` | 10, 11 |
+| 6 | Scene loader and its tables | Structs, scene assignments | 05, 07 |
+| 7 | Remaining data and scripts | No `Binary` left | 07 |
+| 8 | Bank numbers and split pointers | `labels.json`, `rewrites.json` | 08 |
+| 9 | Regroup into modules, movable blocks | Final block structure | 06 |
+| 10 | Names, notes, docs | | 14 |
+| 11 | Second region | | below |
+
+Research comes early on purpose. Brain Lord added it late and then had to rename and regroup. The game's own text (4) is the best source of names, so do it before naming scenes.
+
+Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
+
+## One step
+
+1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file.
+2. Dry run, if the tool has one. Read the report.
+3. Apply.
+4. Run the standard gate.
+5. Record result and SHA-1 in the plan.
+
+Make one kind of change per step. When the SHA-1 changes, you then know why.
+
+## Standard gate
+
+```powershell
+npm run extract:lt
+```
+```powershell
+npm run rebuild
+```
+```powershell
+npm run names -- --check
+```
+```powershell
+npm run merge -- --check
+```
+
+Run the first two in this order. The last two only read and can run at the same time. The step passes when all four succeed without new warnings **and** the SHA-1 is as expected. Extract and rebuild take only seconds (about 5 for Brain Lord, 7 for RS1), so run them after every change.
+
+## Baseline gate
+
+A stable SHA-1 proves only that the same input gives the same output. It says nothing about whether the output is a working ROM. A baseline needs all of these:
+
+1. **Coverage.** Every byte is in a part, a file or the header. Brain Lord's `scripts/analysis/coverage.mjs` counts it. The unmapped total must be 0, or explained.
+2. **Size** equals the size of the original.
+3. **Vectors** of the rebuilt ROM are the values the header script printed. None is 0 that was not 0.
+4. **Boot test** in Mesen, see [03](03-emulator-and-tracing.md#boot-test).
+5. **SHA-1** is the same after a second extract and rebuild, and in plain and tagged mode.
+
+Brain Lord's first baseline (`e81c5e5c…`) passed on SHA alone and had two separate faults: most of the ROM was not in any block and was therefore filled with zeros, and the vector labels in `config.json` did not exist, so all vectors were 0. The second fault survived even after coverage was complete, until someone checked the vectors.
+
+## Which comparison is allowed
+
+| Comparison | Allowed |
+|---|---|
+| Rebuild with an earlier rebuild, whole file or byte by byte | Yes. This is the main gate |
+| Rebuild with the all-`Binary` rebuild | Yes. Use `compare-rebuilds.mjs` (Brain Lord) to class the differences |
+| Bytes or locations of the original with the rebuild | No. See `.cursor/rules/no-rom-comparison.mdc` |
+| Bytes of the original with a decoder under test, for example compress(expand(x)) = x | Yes. This does not involve a rebuilt ROM |
+
+An original and its rebuild may differ for good reasons (checksum, bank mirrors, packing), and chasing those differences wastes time. If the SHA-1 of a rebuild happens to equal that of the original, note it: RS1 reaches this (`6ab826e7…`) and Brain Lord does not. It is not required.
+
+## SHA-stable, and when that ends
+
+As long as the layout is pinned and nothing changes size, **every** mapping change must keep the SHA-1: types, structs, strings, codecs, names, notes and scenes. A change that alters it does not reproduce the bytes, and is wrong.
+
+Expected exceptions: header fields, a core change (see [13](13-core-changes-and-regression.md)), and placement. Write down the reason and the new SHA-1.
+
+When you make blocks movable or change their sizes, the packer may reorder the ROM. From then on the gate is:
+
+- the text of every label is unchanged (`blocks` checks this),
+- 0 undefined references, a closed `?INCLUDE` set, and 2-byte references still inside one bank,
+- the same recorded input on the old and new build gives the same screens (`compare_runs`).
+
+## Second region
+
+Port from the finished region; do not map it again. Brain Lord matches code by instruction patterns (`jp-crosswalk.mjs`, `port-to-jp.mjs`) and generates the `jp/` files. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
+
+## Final checklist
+
+- [ ] Coverage complete, no `Binary` part left without a reason
+- [ ] 0 undefined references, no unknown opcodes, no stray `BRK`/`COP`/`WDM`/`STP`
+- [ ] M/X and data bank correct at entry points reached through tables
+- [ ] Bank numbers in code are references
+- [ ] Every compressed class identified, round trip proven
+- [ ] Every scene in `groups.json` has an id, and blocks and files are assigned to scenes
+- [ ] ROM boots; main areas, menus, battle, saving and sound spot-checked
+- [ ] Main labels named, every file has a header note
+- [ ] Open questions listed

@@ -1,5 +1,7 @@
 # Notes and Comments System
 
+> Part of the [ROM mapping guide](rom-mapping/README.md). For a short overview of which tool to use when, see [14 Naming, notes, docs](rom-mapping/14-naming-notes-docs.md). Examples here use the `db-us/` folder of Illusion of Gaia; newer baseroms use `us/` or `jp/`.
+
 > **Process rule: only two scripts change notes and names, and agents never write their own.**
 > - Notes and comments: `npm run merge -- <spec.json>` ([Notes Merge](#implemented-notes-merge-npm-run-merge)).
 > - Names (`db-us/names/bankNN.json`): `npm run names -- <spec.json>` ([Names Merge](#implemented-names-merge-npm-run-names)).
@@ -162,10 +164,14 @@ if (notes?.length > 0) {
 
 ```typescript
 const comment = this._root.comments[op.location];
-if (comment) opLine = opLine.padEnd(25, ' ') + ` ; ${comment}`;
+if (comment || this._root.config.emitLineTracking) {
+  opLine = opLine.padEnd(25, ' ') + ` ;`;
+  if (this._root.config.emitLineTracking) opLine += ` {${op.location}}`;
+  if (comment) opLine += ` ${comment}`;
+}
 ```
 
-The `op.location` is the decimal SNES flat address of the instruction. For Bank 03, addresses are `0x030000 + offset = 196608 + offset`.
+The `op.location` is the decimal **file offset** of the instruction. In HiROM, bank `$C3` starts at `0x030000` = 196608; in LoROM a SNES bank is only 32 KB, so bank `$03` starts at `0x018000` = 98304.
 
 ### Location-Tagged Extraction (`extract:lt`)
 
@@ -178,39 +184,36 @@ cd <baserom-repo>
 npm run extract:lt
 ```
 
-**What it produces:** Every instruction line that does **not** already have a comment gets a `; {decimal_address}` suffix:
+**What it produces:** Every instruction line gets a `; {decimal_address}` tag, with the comment behind it if there is one:
 
 ```asm
 ItemUseDispatch {
-    PEA $&ItemUseEpilogue-1 ; Push epilogue return — handler returns via RTS
-    LDY $inventoryEquippedIndex ; Equipped slot; $FFFF = nothing equipped
-    BPL loc_03841B ; {230422}
-    JMP $&UseItem_None ; {230424}
-
-  loc_03841B:
-    LDA $inventorySlots, Y ; Read item byte, mask to 6-bit ID, double for table
-    AND #$00FF ; {230430}
-    AND #$003F ; {230433}
-    ASL  ; {230436}
+    PEA $&ItemUseEpilogue-1 ; {230416} Push epilogue return — handler returns via RTS
+    LDY $inventoryEquippedIndex ; {230419} Equipped slot; $FFFF = nothing equipped
+    BPL loc_03841B        ; {230422}
+    JMP $&UseItem_None    ; {230424}
 ```
 
 **Key behavior:**
-- Lines **with** an existing comment from `comments.json` show the comment (no location tag)
-- Lines **without** a comment show `; {address}` where `address` is the decimal ROM flat address
+- Lines **with** a comment show `; {address} comment`
+- Lines **without** a comment show `; {address}`
 - Labels, directives, data lines, and string literals do not receive location tags
-- The addresses are computed by the engine from its ROM analysis — they are **guaranteed correct**
+- The address is the decimal ROM file offset, taken from the engine's own analysis, so it is the JSON key as is
 
 **Engine source:** In `BlockWriter.writeOpArray()` (`src/rom/extraction/writer.ts`):
 
 ```typescript
 const comment = this._root.comments[op.location];
-if (comment) opLine = opLine.padEnd(25, ' ') + ` ; ${comment}`;
-else if (this._root.config.emitLineTracking) opLine += ` ; {${op.location}}`;
+if (comment || this._root.config.emitLineTracking) {
+  opLine = opLine.padEnd(25, ' ') + ` ;`;
+  if (this._root.config.emitLineTracking) opLine += ` {${op.location}}`;
+  if (comment) opLine += ` ${comment}`;
+}
 ```
 
 The `emitLineTracking` flag is set on `DbConfig` (`src/database/config.ts`) when the `--linetracking` CLI flag is passed.
 
-**Why this matters:** Writing inline comments previously required manually computing instruction addresses by counting byte sizes through the 65C816 instruction set — accounting for register mode flags (M/X), addressing modes, and variable-length COP operands. This was the most error-prone step. Location-tagged extraction makes the address visible on every uncommented line, so the agent can simply read the address and use it as the JSON key.
+**Why this matters:** Writing inline comments previously required manually computing instruction addresses by counting byte sizes through the 65C816 instruction set — accounting for register mode flags (M/X), addressing modes, and variable-length COP operands. This was the most error-prone step. Location-tagged extraction makes the address visible on every instruction line, so the agent can simply read the address and use it as the JSON key.
 
 ### Comment Address Calculation (Manual Fallback)
 
@@ -493,35 +496,16 @@ Block names are the top-level keys within each group in `blocks.json`. They cont
 - `misc_actors_XXXXXX` — generic multi-actor block
 - `crF7_proc_XXXXXX` — scene-prefixed thinker process
 
-**How to find generic block names:**
-
-```python
-import json, re
-with open('db-us/blocks.json') as f:
-    blocks = json.load(f)
-
-# Match: optional scene prefix + generic type + hex address
-generic_pat = re.compile(
-    r'^([a-z]{1,4}\d*_)*(actor|func|sub|binary|code|loc|'
-    r'e_actor|dm_func|misc_actors|proc)_[0-9A-Fa-f]{4,}'
-)
-
-for group_name, group_data in blocks.items():
-    if isinstance(group_data, dict):
-        for block_name, block_data in group_data.items():
-            if isinstance(block_data, dict) and generic_pat.match(block_name):
-                print(f'{group_name}/{block_name}')
-```
+**How to find generic block names:** `npm run extract:lt`, then `npm run audit -- --blocks`. It lists the blocks with their number of auto-named labels ([Audit Report](#implemented-audit-report-npm-run-audit)).
 
 **How to rename a block:**
 
 1. Read the extracted `.asm` file for the block — understand what it does
 2. Choose a descriptive name following the naming conventions below
 3. **Preserve the scene/area prefix** if present (e.g., `sF7_`, `ec12_`, `gw85_`, `dm41_`) — these encode the scene ID and area, which is valuable organizational context
-4. Use a targeted string replacement in `blocks.json` — replace `"old_name":` with `"new_name":` (include the colon to avoid partial matches)
-5. **Do not use `json.dump()`** to rewrite the entire file — this destroys the compact formatting. Use string replacement or a formatting-preserving script
-6. Update the names entry (`db-us/names/bankNN.json`, bank = floor(start / 65536)) if the block's start address needs a matching label
-7. Run `npm run extract` to verify the rename propagated correctly
+4. Write a spec with a `rename` operation and run `npm run blocks -- <spec.json> --dry-run`, then without `--dry-run` ([Blocks Merge](#implemented-blocks-merge-npm-run-blocks))
+5. If the label at the block's start needs another name, change it with `npm run names`
+6. Run `npm run extract:lt` and `npm run rebuild`: a rename must leave the SHA-1 unchanged
 
 **Example renames:**
 
@@ -534,42 +518,19 @@ for group_name, group_data in blocks.items():
 | `dm_func_0ADB6B` | `dm_follower_behavior` | Diamond mine follower NPC using smooth_follow |
 | `binary_0BACB4` | `mummy_queen_angle_table` | 8-byte angle lookup for mummy queen boss |
 
-**⚠ Critical formatting rule:** `blocks.json` uses a specific compact format where simple blocks are one line and complex blocks (with parts) are multi-line. Never load and re-dump the entire file with `json.dump()` — this reformats everything. Instead, use targeted string replacement:
-
-```python
-with open('db-us/blocks.json', 'r') as f:
-    content = f.read()
-content = content.replace('"old_block_name":', '"new_block_name":', 1)
-with open('db-us/blocks.json', 'w') as f:
-    f.write(content)
-```
+**⚠ Critical formatting rule:** `blocks.json` uses a compact format where simple blocks are one line and blocks with parts are multi-line. Never load and re-dump the file with a generic JSON writer. `npm run blocks` keeps the format.
 
 ### Auditing part names in blocks.json
 
 Part names are the keys within a block's `"parts": {}` object. They control labels for explicitly mapped code/data pieces. When a block has parts, each part key becomes the label in the extracted `.asm`. Generic part names follow the same patterns as block names (`func_XXXXXX`, `sub_XXXXXX`, `binary_XXXXXX`, `e_actor_XXXXXX`).
 
-**How to find generic part names:**
-
-```python
-def scan_parts(data, path=''):
-    for key, value in data.items():
-        if isinstance(value, dict):
-            if 'parts' in value:
-                for part_name in value['parts']:
-                    if generic_pat.match(part_name):
-                        print(f'{path}/{key}/parts/{part_name}')
-            scan_parts(value, f'{path}/{key}' if path else key)
-
-scan_parts(blocks)
-```
+**How to find generic part names:** `npm run audit -- --blocks` counts the auto-named labels per block; the names themselves are in the `extract:lt` output of that block.
 
 **How to rename a part:**
 
 1. Read the code at the part's address range to understand what it does
-2. Rename the key in `blocks.json` using targeted string replacement (same formatting rules as block renames)
-3. Add a corresponding entry in `db-us/names/bankNN.json` mapping the part's start address (decimal) to the new name — bank = floor(address / 65536)
-4. Update any part notes in `notes/partNotes/bankNN.json` to use the new key
-5. Run `npm run extract` to verify
+2. Rename the label with `npm run names -- <spec.json>`; it also moves the part-note key and the references ([Names Merge](#implemented-names-merge-npm-run-names))
+3. Run `npm run extract:lt` and `npm run rebuild` to verify
 
 **When to defer part renames:** During a block-level audit pass, focus on block names. Part names can be deferred to the full per-file annotation audit, where you're already reading each routine in detail and writing part notes.
 
@@ -577,15 +538,9 @@ scan_parts(blocks)
 
 Code names are entries in `db-us/names/bankNN.json` that label auto-discovered pieces. These are the most common rename target because the engine generates large numbers of `code_XXXXXX` labels automatically.
 
-**How to update a name:**
+**How to update a name:** write a spec with `address`, `old` and `new`, and run `npm run names -- <spec.json>` ([Names Merge](#implemented-names-merge-npm-run-names)). It changes the names file, the part-note key and every reference. Then run `npm run extract:lt` and `npm run rebuild`.
 
-1. Open the bank file for the routine's address (`db-us/names/bankNN.json`, where bank = floor(address / 65536))
-2. Find the address entry (decimal key) for the routine you want to rename
-3. Change the value string to the new name
-4. **Update the corresponding part note key** in `notes/partNotes/bankNN.json` to match the new name exactly
-5. Run `npm run extract` to verify the new label appears correctly in the `.asm` output
-
-**Critical:** Part notes are keyed by the name string. If you rename an address in `db-us/names/bankNN.json` from `"OldName"` to `"NewName"`, you **must** also rename the key in `partNotes/bankNN.json` from `"OldName"` to `"NewName"`. Mismatched keys result in orphaned part notes that never appear in the extracted output. Comments are unaffected by renames because they are keyed by decimal address.
+Part notes are keyed by the name string, so a name edited by hand orphans its part note. Comments are keyed by address and are not affected.
 
 ### Names ↔ notes coordination table
 
@@ -600,30 +555,14 @@ Code names are entries in `db-us/names/bankNN.json` that label auto-discovered p
 
 ### Rename propagation checklist
 
-When renaming a block, part, or code piece, **all references to the old name must be updated across multiple files**. Missing any step creates "orphaned" notes — annotations that exist in JSON but never appear in the extracted `.asm` because their key no longer matches any entity.
+When a block, part or label is renamed, every file that mentions the old name must follow. The tools do that; do not edit the files by hand:
 
-**Block rename (key in `blocks.json` top-level within a group):**
+| Rename | Tool |
+|---|---|
+| Block | `npm run blocks` with a `rename` operation |
+| Part, or any label | `npm run names` |
 
-1. Rename the key in `blocks.json` via targeted string replacement
-2. Add/update the `db-us/names/bankNN.json` entry at the block's start address
-3. Rename the key in `notes/blockNotes/bankNN.json`
-4. Find-and-replace the old name inside the **text content** of all `notes/` JSON files (block notes, part notes, and comments may reference the old name in their description text)
-5. Run `npm run extract` to verify
-
-**Part rename (key within a block's `"parts": {}` in `blocks.json`):**
-
-1. Rename the part key in `blocks.json` via targeted string replacement
-2. Add/update the `db-us/names/bankNN.json` entry at the part's start address
-3. Rename the key in `notes/partNotes/bankNN.json` (find the entry under the parent block's key group)
-4. Find-and-replace the old name inside the **text content** of all `notes/` JSON files
-5. Run `npm run extract` to verify
-
-**Code name rename (value in `db-us/names/bankNN.json`):**
-
-1. Update the value in `db-us/names/bankNN.json`
-2. Rename the key in `notes/partNotes/bankNN.json`
-3. Find-and-replace the old name inside the **text content** of all `notes/` JSON files
-4. Run `npm run extract` to verify
+Not handled by them: a patch file under `baserom/` that is named after a renamed block. Rename that file yourself. Afterwards run `extract:lt`, `rebuild` and `merge -- --check`.
 
 **Orphan detection and old names in note text: use the tools, not scripts.**
 
@@ -1047,8 +986,8 @@ These parallel approaches introduce their own bugs (regex mismatches, path resol
 When adding comments to a file:
 
 1. Run `extract:lt` and read the target file
-2. Note the `{address}` values on uncommented lines
-3. Add comments to the JSON using those exact addresses
+2. Note the `{address}` values of the lines you want to comment
+3. Write a spec with those exact addresses and apply it with `npm run merge -- <spec.json>`
 4. Run `extract:lt` again and verify the new comments appear on the correct instructions
 5. Only then move to the next file
 
@@ -1089,7 +1028,7 @@ For a file with ~100 instruction lines, this process could easily take 30+ minut
 
 ### Solution: Location-Tagged Extraction (`extract:lt`)
 
-The `emitLineTracking` config option (exposed via `npm run extract:lt`) solves this entirely. The engine emits `; {decimal_address}` on every uncommented instruction line, making the JSON key visible in-place. See the [Location-Tagged Extraction](#location-tagged-extraction-extractlt) section for details.
+The `emitLineTracking` config option (exposed via `npm run extract:lt`) solves this entirely. The engine emits `; {decimal_address}` on every instruction line, making the JSON key visible in-place. See the [Location-Tagged Extraction](#location-tagged-extraction-extractlt) section for details.
 
 **Impact:** Comment address errors drop to zero. The annotation time for inline comments is reduced to reading the code and deciding *what to say*, not *where to say it*. Combined with `npm run merge`, agents give the address in a JSON spec and the tool validates it against the tag.
 

@@ -1,0 +1,108 @@
+# 10 Files, graphics, audio
+
+An asset that is edited with its own tool belongs in `files.json`, not in a block: graphics, tile sets, tile maps, palettes, sound. Keep as blocks what refers to labels, unless the file type has a `struct`.
+
+Move each asset out of the `Binary` blocks as soon as its format is known. The `to-file` operation of the RS1 `blocks` tool does this and keeps the rebuild identical; the other repositories do not have it yet.
+
+## files.json
+
+```json
+{
+  "south_cape": {
+    "": { "gfx_southcape_interior": { "start": 79258, "end": 86030, "type": "Bitmap" } },
+    "south_cape": { "map_sc01": { "start": 1643128, "end": 1644699, "type": "Tilemap" } }
+  }
+}
+```
+
+Levels: group, scene (`""` for the whole group), name. The result is `extracted/<group>/<scene>/<name>.<extension>`.
+
+| Property | Meaning |
+|---|---|
+| `start`, `end`, `type` | Required. The type is a key of `fileTypes.json` |
+| `compressed`, `compression` | Override the type, see [11](11-compression.md) |
+| `struct`, `base` | Override the type |
+| `upper` | Data for the upper half of a bank (HiROM) |
+| `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged |
+| `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
+| `package` | Files that stay together in order, see below |
+| `offsetTable` | This file of a package holds offsets to the others |
+
+## fileTypes.json
+
+| Property | Meaning |
+|---|---|
+| `extension` | Must be unique: the rebuild finds the type by it |
+| `type` | Internal kind: `Bitmap`, `Tilemap`, `Tileset`, `Palette`, `Spritemap`, `Music`, `Sound`, `Binary`, … |
+| `compressed`, `compression` | Default for the type |
+| `header` | Bytes in front of the packed data that are kept as they are (`2` for the size of a Quintet tile map). `-2`: a 2-byte size word stands in front of the data, as in the Quintet sound list |
+| `struct` | Extracts as assembly with this struct, for example sprite sets |
+| `base` | Tile base of sprite sets, in bytes |
+| `isBlock`, `isPatch` | The types for blocks and patches |
+
+Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
+
+## Finding assets
+
+- **DMA.** Look for writes to `$43x2`–`$43x4` (source) and `$43x5` (size). `$43x1` tells the target: `$18` VRAM, `$22` palette, `$04` sprites. In Mesen, `get_dma_state` during a load shows it directly.
+- **Source in RAM** means the data was unpacked or assembled first. Follow the writer: it may be a decompressor, see [11](11-compression.md).
+- **The scene loader** names most assets, with their sizes. Type its tables first and take the file list from them.
+- **Raw data** shows as repeating 16- or 32-byte patterns (tiles), or words below `$8000` (palette). High entropy suggests packed data or samples.
+- **Gaps** between known files are the next candidates.
+
+Take the end from the loader's size or from the format, not from the start of the next asset. Bytes between are separate data: RS1 had extra bytes behind a world map, split off with `file-tail`.
+
+| Format | Size check |
+|---|---|
+| 2bpp, 4bpp, 8bpp tiles | Multiple of 16, 32, 64 |
+| Palette | 2 bytes per colour, 32 per row of 16 |
+| Tile map | 2 bytes per entry, 2,048 for 32 × 32 |
+
+Palette files keep their ROM size. Older cores padded them to 512 bytes.
+
+## Layout on rebuild
+
+| `pinnedLayout` | Effect |
+|---|---|
+| Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
+| `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
+
+Use `true` for mapping. It is needed for `crossPage` and `package`, and it does not work with `sfxPack`/`sfxType` `Sequential` or `Striped` sound. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+
+Declare the filler at the end of banks as what it is. For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
+
+## Packages: files with offset tables
+
+For data that the game finds through a table of offsets, such as the whole sound data of Brain Lord:
+
+```json
+"song_table": { "start": 447414, "end": 447672, "type": "SoundData", "package": "sound", "split": true,
+                "offsetTable": { "start": 2, "count": 32, "stride": 8, "size": 6, "bigEndian": true } },
+"song_00": { "start": 447672, "end": 450956, "type": "Song", "package": "sound", "split": true }
+```
+
+| `offsetTable` | Meaning |
+|---|---|
+| `start` | Position of the first entry in the file, default 0 |
+| `count`, `stride` | Entries, and bytes from one to the next. An entry starts with a 32-bit offset from the start of the table's file, counted within one half of each bank |
+| `size` | Position in the entry of the 16-bit file size |
+| `bigEndian` | Byte order |
+
+Needs `pinnedLayout` and HiROM, uncompressed files, and all files in the same half of their banks. After a file whose size changed, the next ones follow at even addresses, and the table is recalculated. You can replace files but not add any, and other values inside (loop points) are not recalculated. Leave `split` out for data the game reads without a bank change.
+
+## Sound
+
+- **Quintet list:** sizes and data one after another. Set `sfxLocation`, `sfxCount`, `sfxType` (`Sequential` or `Striped`) and `sfxPack` in `config.json`. Do not set them for other games.
+- **Other engines:** read the upload code. Separate driver, sample directory, samples (BRR: 9 bytes per block), sequences and instrument data. Give each a file type.
+- Pointers may be linear, not SNES addresses. RS1 subtracts `$28000` to get the file offset.
+
+## Names
+
+`gfx_`, `set_`, `map_`, `pal_`, `spm_`, `bgm_`, `sfx_` plus the place or object. Until it is known, use the offset: `gfx_092400`. Suffixes in use: `_sprites`, `_effect` (second layer), `_alt`, `_interior`.
+
+## Checks
+
+- [ ] SHA-1 unchanged after the move
+- [ ] Sizes fit the format, and a picture of the tiles looks right with the right palette
+- [ ] The blocks that lost a part have no hole
+- [ ] Every file is used by a scene or listed as unused
