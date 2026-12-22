@@ -16,6 +16,16 @@ export class DbBlock {
   public order?: number;
   public base?: number;
   public location: number;
+  /**
+   * Value of the D register in this block's code. A direct page operand `$nn` (also `($nn)`, `[$nn]`, `($nn), Y`,
+   * `[$nn], Y`) is named after the mnemonic at D + nn. Overrides config.directPage; a part's own value wins.
+   */
+  public direct?: number;
+  /**
+   * Base of the slot that X or Y holds in this block's code. An indexed direct page operand (`$nn, X`, `$nn, Y`,
+   * `($nn, X)`) is named after the mnemonic at D + index + nn. Without it, indexed operands keep their number.
+   */
+  public index?: number;
   //public id?: string;
 
   constructor(data: Partial<DbBlock>) {
@@ -33,6 +43,8 @@ export class DbBlock {
     this.postProcess = data.postProcess ?? undefined;
     this.order = data.order ?? undefined;
     this.base = data.base ?? undefined;
+    this.direct = data.direct ?? undefined;
+    this.index = data.index ?? undefined;
     //this.id = data.id ?? undefined;
 
 

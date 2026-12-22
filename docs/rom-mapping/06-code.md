@@ -33,12 +33,15 @@ The first key is the group. A block without `parts` is itself one part.
 | `order` | Sort position |
 | `base` | 2-byte pointers in the block are offsets from another origin, see [08](08-references-and-banks.md#tables-of-offsets) |
 | `postProcess` | Special conversions: `Lookup`, `Label`, `Extract`. Rarely needed |
+| `direct` | Value of D in the block's code, for [direct page names](#direct-page-names). Overrides `directPage` of config.json |
+| `index` | WRAM address of the slot that X (or Y) holds in the block's code, for [direct page names](#direct-page-names) |
 
 | Part property | Meaning |
 |---|---|
 | `start`, `end` | Decimal file offsets, end exclusive |
 | `type` | `Code`, or a data type, see [07](07-data-structs.md) |
 | `order` | Position in the extracted file, independent of the address |
+| `direct`, `index` | As for the block; the part's value wins |
 
 `compressed` and `upper` are properties of files, not of parts.
 
@@ -47,6 +50,16 @@ Constraints:
 - No part and no block may cross a 32 KB page. Split at the page border.
 - On rebuild the parts of a block are written one after another. A **hole** in a block (a part that moved out) therefore shifts everything after it. Split the block at the hole.
 - `movable` and `?BANK` exist in core. Do not ask for a feature that pins or frees a bank.
+
+## Direct page names
+
+A one-byte operand is named after the mnemonic at its WRAM address once core knows that address. It is opt-in: set `"directPage": 0` in config.json (the D most of the game's code runs with), or `direct` on a block or part. Without either, direct page operands stay numbers.
+
+- **Plain operands** (`$nn`, `($nn)`, `[$nn]`, `($nn), Y`, `[$nn], Y`) are named after the mnemonic at D + nn.
+- **Indexed operands** (`$nn, X`, `$nn, Y`, `($nn, X)`) are named only in blocks with `index`: X holds the base of a slot, so the name is the mnemonic at D + index + nn. Name the fields of one slot in mnemonics.json at that slot's own address (Brain Lord: objects at `$0F00`, menus at `$0480`, the player at `$0880`; IoG: actors from `$1000`), and give each block the slot its code works on. In a block where X is a counter or a table index, leave `index` out.
+- **D is followed through the code**: every routine starts with the value set for its part; `TCD` right after `LDA #imm` (16-bit), `PLD` right after `PEA #imm` (or `LDA #imm`, `PHA`), and `PHD`/`PLD` pairs change it. Any other `TCD` or `PLD` makes D unknown, and the operands keep their numbers until it is known again.
+- **Output**: `LDA $D_obj_x, X` with a define `!D_obj_x 21` at the top of the file, like the `S_` and `L_` forms. The define keeps the operand one byte, so the rebuild is the same; absolute operands below `$100` keep their two bytes. If one file would need two values for the same name (two values of D), the later operands keep their numbers.
+- Mnemonic names with an offset (`name+1`) work as for absolute names.
 
 ### Parts, names or types?
 

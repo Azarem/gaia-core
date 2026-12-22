@@ -37,7 +37,7 @@ Files of `src/`: `index.ts`, `names.ts`, `merge.ts`, `merge-check.ts`, `names-me
 
 `blocks` `files` `groups` `labels` `overrides` `rewrites` `types` `structs` `stringTypes` `copdef` `transforms` `mnemonics`
 
-`mnemonics.json` holds only the game's RAM names. The hardware registers come from core: `mnemonics: { ...snes.vectors, ...mnemonics }`.
+`mnemonics.json` holds only the game's RAM names. The hardware registers come from core: `mnemonics: { ...snes.vectors, ...mnemonics }`. Direct page variables and the fields of object slots are named there too, at their WRAM addresses ([06](06-code.md#direct-page-names)).
 
 `fileTypes.json` needs at least these entries:
 

@@ -1,5 +1,5 @@
 import { Op } from '../../types/assembly';
-import { AsmBlock, ChunkFile, ChunkFileUtils, RomProcessingConstants, TypedNumber } from '../../types';
+import { AsmBlock, ChunkFile, ChunkFileUtils, DirectByte, RomProcessingConstants, TypedNumber } from '../../types';
 import { 
   AddressType, 
   MemberType,
@@ -229,6 +229,8 @@ export class BlockWriter {
   }
 
   private resolveOperand(op: Op, obj: any, isBranch: boolean = false): any {
+
+    if (obj instanceof DirectByte && obj.label) return obj.label;
 
     if(obj instanceof TypedNumber) {
       const len = obj.size * 2;

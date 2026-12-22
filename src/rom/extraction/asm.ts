@@ -50,6 +50,7 @@ export class AsmReader {
 
     // Process operands based on the addressing mode
     const operands = this._addressingModeHandler.processAddressingMode(code, operationContext, reg);
+    this._blockReader.trackDirect(code.mnem, code.mode, operands);
     
     // Apply label transforms to operands after processing. This ensures that the ROM state is processed and valid.
     this._transformProcessor.applyTransforms(operationContext.xForm1, operationContext.xForm2, operands);

@@ -17,6 +17,8 @@ import {
   AsmBlock,
   StatusFlags,
   getListDelimiter,
+  DirectByte,
+  Word,
 } from '../../types';
 import type { StringWrapper } from '../../types';
 import type { DbRoot } from '../../database';
@@ -54,6 +56,12 @@ export class BlockReader {
   //public _currentBlock!: DbBlock;
   //public _currentPart: DbPart | null = null;
   public _partEnd: number = 0;
+  /** D register in the routine being read; undefined: not known, or direct page names are off for the part */
+  public _direct?: number;
+  private _directStack: (number | undefined)[] = [];
+  /** Constant that the previous instruction left in A (`LDA #imm`, 16-bit) or pushed (`PEA`, `PHA` after it) */
+  private _directPrevA?: number;
+  private _directPrevPush?: number;
   
   // ChunkFile Processing State
   public _currentChunk: ChunkFile | null = null;
@@ -457,7 +465,7 @@ export class BlockReader {
     const fileType = Object.values(this._root.fileTypes).find(x => x.isBlock)!;
     for (const block of this._root.blocks) {
       const chunkFile = new ChunkFile(fileType, block.name);
-      chunkFile.enrichWithAsmBlocksFromDbBlock(block, this._root.config.memoryMode);
+      chunkFile.enrichWithAsmBlocksFromDbBlock(block, this._root.config.memoryMode, this._root.config.directPage);
       this._enrichedChunks.push(chunkFile);
     }
   }
@@ -624,6 +632,11 @@ export class BlockReader {
       return;
     }
 
+    if (obj instanceof DirectByte) {
+      this.resolveDirect(obj);
+      return;
+    }
+
     if (obj instanceof Address) {
       this.resolveMnemonic(obj, true);
       return;
@@ -681,6 +694,71 @@ export class BlockReader {
     return op.mode === 'PCRelative' ||
            op.mode === 'PCRelativeLong' ||
            op.mnem[0] === 'J';
+  }
+
+  /**
+   * Starts a routine: D is the value set for the part (config.directPage, or `direct` of the block or part).
+   */
+  public resetDirect(): void {
+    this._direct = this._currentAsmBlock?.direct;
+    this._directStack = [];
+    this._directPrevA = undefined;
+    this._directPrevPush = undefined;
+  }
+
+  /**
+   * Follows D through one instruction: `TCD` after `LDA #imm`, `PLD` after `PEA #imm` (or `LDA #imm`, `PHA`),
+   * `PHD`/`PLD` pairs. Any other way of setting D makes it unknown. Only for parts with direct page names.
+   */
+  public trackDirect(mnem: string, mode: string, operands: unknown[]): void {
+    if (this._currentAsmBlock?.direct === undefined) return;
+    const prevA = this._directPrevA, prevPush = this._directPrevPush;
+    this._directPrevA = undefined;
+    this._directPrevPush = undefined;
+    switch (mnem) {
+      case 'LDA':
+        if (mode === 'Immediate' && operands[0] instanceof Word) this._directPrevA = operands[0].value;
+        break;
+      case 'PHA':
+        this._directPrevPush = prevA;
+        break;
+      case 'PEA':
+        if (operands[0] instanceof Address) this._directPrevPush = operands[0].offset;
+        break;
+      case 'TCD':
+        this._direct = prevA;
+        break;
+      case 'PHD':
+        this._directStack.push(this._direct);
+        break;
+      case 'PLD':
+        this._direct = prevPush !== undefined ? prevPush : this._directStack.length ? this._directStack.pop() : undefined;
+        break;
+    }
+  }
+
+  /**
+   * Names a direct page operand after the mnemonic at its address, written `D_name` with a define of the byte in the
+   * chunk. A name that would need another byte in the same chunk (another D) keeps the number.
+   */
+  private resolveDirect(obj: DirectByte): void {
+    const label = this._root.mnemonics[obj.address];
+    if (!label) return;
+    let value = obj.value;
+    let base = label;
+    const ix = indexOfAny(label, RomProcessingConstants.OPERATORS);
+    if (ix >= 0) {
+      const n = parseInt(label.substring(ix + 1), 16);
+      value -= label[ix] === '-' ? -n : n;
+      base = label.substring(0, ix);
+    }
+    if (value < 0 || value > 0xFF) return;
+    const key = `D_${base}`;
+    const hex = value.toString(16).toUpperCase().padStart(2, '0');
+    const defines = this._currentChunk!.mnemonics;
+    if (defines[key] !== undefined && defines[key] !== hex) return;
+    defines[key] = hex;
+    obj.label = `D_${label}`;
   }
 
   /**

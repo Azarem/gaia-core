@@ -40,6 +40,10 @@ export class AsmBlock {
   public file: ChunkFile;
   /** The block's list was closed with `]!`: it has no delimiter of its own (rebuild only) */
   public openList?: boolean;
+  /** D register for direct page names (extraction only); undefined: direct page operands are not named */
+  public direct?: number;
+  /** Base of the slot in X or Y for indexed direct page names (extraction only) */
+  public index?: number;
 
   constructor(
     file: ChunkFile,

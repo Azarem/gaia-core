@@ -117,7 +117,7 @@ export class ChunkFile {
     this.size = fileData.length;
   }
   
-  public enrichWithAsmBlocksFromDbBlock(block: DbBlock, memoryMode: MemoryMapMode): void {
+  public enrichWithAsmBlocksFromDbBlock(block: DbBlock, memoryMode: MemoryMapMode, directPage?: number): void {
     // Create assembly ChunkFile
     //const chunkFile = new ChunkFile(fileType, undefined, block.name);
     //chunkFile.id = block.id;
@@ -148,6 +148,8 @@ export class ChunkFile {
         //false // isString will be determined during processing
         //part.bank
       );
+      asmBlock.direct = part.direct ?? block.direct ?? directPage;
+      asmBlock.index = part.index ?? block.index;
       this.size += asmBlock.size;
       this.parts.push(asmBlock);
     }

@@ -10,6 +10,10 @@ export class DbPart {
   public type?: string;
   //public bank?: number;
   public order?: number;
+  /** Value of the D register for the direct page operands of this part (see DbBlock.direct) */
+  public direct?: number;
+  /** Base for the indexed direct page operands of this part (see DbBlock.index) */
+  public index?: number;
 
   constructor(data: Partial<DbPart>) {
     if(typeof data.start !== 'number') throw new Error('Start is required');
@@ -23,5 +27,7 @@ export class DbPart {
     this.type = data.type;
     //this.bank = data.bank ?? undefined;
     this.order = data.order ?? undefined;
+    this.direct = data.direct ?? undefined;
+    this.index = data.index ?? undefined;
   }
 }

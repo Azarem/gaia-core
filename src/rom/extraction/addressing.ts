@@ -7,6 +7,7 @@ import {
   StatusFlags,
   Byte,
   Word,
+  DirectByte,
 } from '../../types';
 import { RomDataReader } from './reader';
 import { StackOperations } from './stack';
@@ -87,7 +88,7 @@ export class AddressingModeHandler {
       case 'DirectPageIndirectIndexedY':
       case 'DirectPageIndirectLong':
       case 'DirectPageIndirectLongIndexedY':
-        this.handleDirectPageMode(operands);
+        this.handleDirectPageMode(code.mode, operands);
         break;
 
       case 'PCRelative':
@@ -191,8 +192,23 @@ export class AddressingModeHandler {
     operands.push(new Byte(this._dataReader.readByte()));
   }
 
-  private handleDirectPageMode(operands: unknown[]): void {
-    operands.push(new Byte(this._dataReader.readByte()));
+  private handleDirectPageMode(mode: string, operands: unknown[]): void {
+    const value = this._dataReader.readByte();
+    const direct = this._blockReader._direct;
+    const part = this._blockReader._currentAsmBlock;
+    if (direct !== undefined && part?.direct !== undefined) {
+      // X or Y usually holds the base of a slot: indexed operands are named only with a base for the part
+      const indexed = mode === 'DirectPageIndexedX' || mode === 'DirectPageIndexedY' || mode === 'DirectPageIndexedIndirectX';
+      if (!indexed) {
+        operands.push(new DirectByte(value, (direct + value) & 0xFFFF));
+        return;
+      }
+      if (part.index !== undefined) {
+        operands.push(new DirectByte(value, (direct + part.index + value) & 0xFFFF));
+        return;
+      }
+    }
+    operands.push(new Byte(value));
   }
 
   private handlePCRelativeMode(mnemonic: string, operands: unknown[], nextAddress: number, reg: Registers, isLong: boolean): void {

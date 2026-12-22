@@ -33,4 +33,9 @@ export interface DbConfig {
    * hex digits of the suffix ("C0"). Default: $80+ in FastROM, $00+ in SlowROM. Also turns the suffix on for `^label`.
    */
   bankMirror?: number;
+  /**
+   * Opt-in: value of the D register for all code, so that direct page operands are named after the mnemonic at
+   * D + operand (written `$D_name`). A block or part can set its own (`direct`, `index` in blocks.json).
+   */
+  directPage?: number;
 } 
