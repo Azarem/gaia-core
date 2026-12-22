@@ -182,7 +182,7 @@ export class AddressingModeHandler {
       if (this.isJumpInstruction(mnemonic)) {
         this._blockReader.noteType(wrapper.location, 'Code', false, reg);
       }
-      if(mnemonic === 'JML') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, 'Code');
+      if(mnemonic === 'JML') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
       operands.push(wrapper);
     } else {
       operands.push(address);
