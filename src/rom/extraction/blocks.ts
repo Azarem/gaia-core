@@ -18,6 +18,7 @@ import {
   StatusFlags,
   getListDelimiter,
   DirectByte,
+  FieldAddress,
   Word,
 } from '../../types';
 import type { StringWrapper } from '../../types';
@@ -637,6 +638,11 @@ export class BlockReader {
       return;
     }
 
+    if (obj instanceof FieldAddress) {
+      this.resolveField(obj);
+      return;
+    }
+
     if (obj instanceof Address) {
       this.resolveMnemonic(obj, true);
       return;
@@ -742,9 +748,29 @@ export class BlockReader {
    * chunk. A name that would need another byte in the same chunk (another D) keeps the number.
    */
   private resolveDirect(obj: DirectByte): void {
-    const label = this._root.mnemonics[obj.address];
-    if (!label) return;
-    let value = obj.value;
+    obj.label = this.defineSlotName(obj.address, obj.value, 'D_', 2);
+  }
+
+  /**
+   * Names a field operand (FieldAddress) after the mnemonic at its slot address: `F_name` (absolute, 4 digits) or
+   * `FL_name` (long, 6 digits), with a define of the operand as it was encoded.
+   */
+  private resolveField(obj: FieldAddress): void {
+    if (obj.field === undefined) return;
+    obj.label = obj.isShort
+      ? this.defineSlotName(obj.field, obj.offset, 'F_', 4)
+      : this.defineSlotName(obj.field, (obj.bank << 16) | obj.offset, 'FL_', 6);
+  }
+
+  /**
+   * The name of the mnemonic at `address` with `prefix`, and its define in the chunk: `value` (the encoded operand)
+   * less the label's own offset (`name+1`). Undefined when there is no mnemonic, or the chunk already has the define
+   * with another value.
+   */
+  private defineSlotName(address: number, encoded: number, prefix: string, digits: number): string | undefined {
+    const label = this._root.mnemonics[address];
+    if (!label) return undefined;
+    let value = encoded;
     let base = label;
     const ix = indexOfAny(label, RomProcessingConstants.OPERATORS);
     if (ix >= 0) {
@@ -752,13 +778,13 @@ export class BlockReader {
       value -= label[ix] === '-' ? -n : n;
       base = label.substring(0, ix);
     }
-    if (value < 0 || value > 0xFF) return;
-    const key = `D_${base}`;
-    const hex = value.toString(16).toUpperCase().padStart(2, '0');
+    if (value < 0 || value >= 1 << (digits * 4)) return undefined;
+    const key = `${prefix}${base}`;
+    const hex = value.toString(16).toUpperCase().padStart(digits, '0');
     const defines = this._currentChunk!.mnemonics;
-    if (defines[key] !== undefined && defines[key] !== hex) return;
+    if (defines[key] !== undefined && defines[key] !== hex) return undefined;
     defines[key] = hex;
-    obj.label = `D_${label}`;
+    return `${prefix}${label}`;
   }
 
   /**

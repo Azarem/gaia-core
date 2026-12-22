@@ -150,6 +150,7 @@ export class ChunkFile {
       );
       asmBlock.direct = part.direct ?? block.direct ?? directPage;
       asmBlock.index = part.index ?? block.index;
+      asmBlock.indexY = part.indexY ?? block.indexY;
       this.size += asmBlock.size;
       this.parts.push(asmBlock);
     }

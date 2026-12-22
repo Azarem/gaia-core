@@ -198,4 +198,20 @@ export class Address {
         return null;
     }
   }
-} 
+}
+
+/**
+ * An indexed absolute or long operand below `$100` in a project with direct page names (`directPage`): a field offset
+ * from the slot in X or Y, not the RAM variable at that address. With `index` set for the part, `field` is the WRAM
+ * address the extractor names it after (written `$F_name` or `$FL_name`); otherwise it keeps its number.
+ */
+export class FieldAddress extends Address {
+  field?: number;
+  /** Name chosen for it (set while resolving the chunk's names); undefined: written as a number */
+  label?: string;
+
+  constructor(bank: number, offset: number, mode: MemoryMapMode, isShort: boolean, field?: number) {
+    super(bank, offset, mode, isShort);
+    this.field = field;
+  }
+}

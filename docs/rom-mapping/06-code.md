@@ -34,14 +34,15 @@ The first key is the group. A block without `parts` is itself one part.
 | `base` | 2-byte pointers in the block are offsets from another origin, see [08](08-references-and-banks.md#tables-of-offsets) |
 | `postProcess` | Special conversions: `Lookup`, `Label`, `Extract`. Rarely needed |
 | `direct` | Value of D in the block's code, for [direct page names](#direct-page-names). Overrides `directPage` of config.json |
-| `index` | WRAM address of the slot that X (or Y) holds in the block's code, for [direct page names](#direct-page-names) |
+| `index` | WRAM address of the slot that X (and Y) holds in the block's code, for [direct page names](#direct-page-names) |
+| `indexY` | The slot that Y holds, when it is another kind than X's (default: `index`) |
 
 | Part property | Meaning |
 |---|---|
 | `start`, `end` | Decimal file offsets, end exclusive |
 | `type` | `Code`, or a data type, see [07](07-data-structs.md) |
 | `order` | Position in the extracted file, independent of the address |
-| `direct`, `index` | As for the block; the part's value wins |
+| `direct`, `index`, `indexY` | As for the block; the part's value wins |
 
 `compressed` and `upper` are properties of files, not of parts.
 
@@ -59,6 +60,8 @@ A one-byte operand is named after the mnemonic at its WRAM address once core kno
 - **Indexed operands** (`$nn, X`, `$nn, Y`, `($nn, X)`) are named only in blocks with `index`: X holds the base of a slot, so the name is the mnemonic at D + index + nn. Name the fields of one slot in mnemonics.json at that slot's own address (Brain Lord: objects at `$0F00`, menus at `$0480`, the player at `$0880`; IoG: actors from `$1000`), and give each block the slot its code works on. In a block where X is a counter or a table index, leave `index` out.
 - **D is followed through the code**: every routine starts with the value set for its part; `TCD` right after `LDA #imm` (16-bit), `PLD` right after `PEA #imm` (or `LDA #imm`, `PHA`), and `PHD`/`PLD` pairs change it. Any other `TCD` or `PLD` makes D unknown, and the operands keep their numbers until it is known again.
 - **Output**: `LDA $D_obj_x, X` with a define `!D_obj_x 21` at the top of the file, like the `S_` and `L_` forms. The define keeps the operand one byte, so the rebuild is the same; absolute operands below `$100` keep their two bytes. If one file would need two values for the same name (two values of D), the later operands keep their numbers.
+- **Fields read with a full address** (`$0024, Y`, `$7E0060, X`: indexed absolute or long operands below `$100`) are fields of the slot in the index register too, named after the mnemonic at index + offset and written `$F_name` (absolute) or `$FL_name` (long), with a define of the operand as encoded. Without `index` they keep their numbers; they are never named after the direct page variable at that address.
+- `indexY` gives Y its own slot where X and Y hold different kinds of slot (Brain Lord: in the player's code X is the player, `$0880`, and Y another object, `$0F00`).
 - Mnemonic names with an offset (`name+1`) work as for absolute names.
 
 ### Parts, names or types?

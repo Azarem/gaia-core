@@ -1,5 +1,5 @@
 import { Op } from '../../types/assembly';
-import { AsmBlock, ChunkFile, ChunkFileUtils, DirectByte, RomProcessingConstants, TypedNumber } from '../../types';
+import { AsmBlock, ChunkFile, ChunkFileUtils, DirectByte, FieldAddress, RomProcessingConstants, TypedNumber } from '../../types';
 import { 
   AddressType, 
   MemberType,
@@ -231,6 +231,8 @@ export class BlockWriter {
   private resolveOperand(op: Op, obj: any, isBranch: boolean = false): any {
 
     if (obj instanceof DirectByte && obj.label) return obj.label;
+    // a field operand is its own name or its number, never the RAM variable at that address
+    if (obj instanceof FieldAddress) return obj.label ?? (obj.isShort ? obj.offset : obj.toString());
 
     if(obj instanceof TypedNumber) {
       const len = obj.size * 2;

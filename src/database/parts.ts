@@ -14,6 +14,8 @@ export class DbPart {
   public direct?: number;
   /** Base for the indexed direct page operands of this part (see DbBlock.index) */
   public index?: number;
+  /** Base of the slot in Y for this part (see DbBlock.indexY) */
+  public indexY?: number;
 
   constructor(data: Partial<DbPart>) {
     if(typeof data.start !== 'number') throw new Error('Start is required');
@@ -29,5 +31,6 @@ export class DbPart {
     this.order = data.order ?? undefined;
     this.direct = data.direct ?? undefined;
     this.index = data.index ?? undefined;
+    this.indexY = data.indexY ?? undefined;
   }
 }

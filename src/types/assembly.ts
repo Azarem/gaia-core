@@ -44,6 +44,8 @@ export class AsmBlock {
   public direct?: number;
   /** Base of the slot in X or Y for indexed direct page names (extraction only) */
   public index?: number;
+  /** Base of the slot in Y (extraction only); undefined: the same as index */
+  public indexY?: number;
 
   constructor(
     file: ChunkFile,

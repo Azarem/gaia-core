@@ -26,6 +26,8 @@ export class DbBlock {
    * `($nn, X)`) is named after the mnemonic at D + index + nn. Without it, indexed operands keep their number.
    */
   public index?: number;
+  /** Base of the slot that Y holds, when it is another kind of slot than X's (default: `index`) */
+  public indexY?: number;
   //public id?: string;
 
   constructor(data: Partial<DbBlock>) {
@@ -45,6 +47,7 @@ export class DbBlock {
     this.base = data.base ?? undefined;
     this.direct = data.direct ?? undefined;
     this.index = data.index ?? undefined;
+    this.indexY = data.indexY ?? undefined;
     //this.id = data.id ?? undefined;
 
 

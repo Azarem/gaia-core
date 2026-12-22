@@ -60,13 +60,15 @@ test('the address of an operand: D + nn, indexed only with a slot base', () => {
   assert.equal(operand('DirectPageIndirectLongIndexedY', { direct: 0 }, 0).address, 0x21);
   assert.ok(!(operand('DirectPageIndexedX', { direct: 0 }, 0) instanceof DirectByte));
   assert.equal(operand('DirectPageIndexedX', { direct: 0, index: 0x0F00 }, 0).address, 0x0F21);
+  assert.equal(operand('DirectPageIndexedY', { direct: 0, index: 0x0880, indexY: 0x0F00 }, 0).address, 0x0F21);
+  assert.equal(operand('DirectPageIndexedX', { direct: 0, index: 0x0880, indexY: 0x0F00 }, 0).address, 0x08A1);
   // D not known, or no value for the part: a plain byte
   assert.ok(!(operand('DirectPage', { direct: 0 }, undefined) instanceof DirectByte));
   assert.ok(!(operand('DirectPage', {}, 0) instanceof DirectByte));
 });
 
 test('the name and its define; a second byte for the same name keeps the number', () => {
-  const r = { _root: { mnemonics: { 0x1021: 'actor_x', 0x22: 'pair+1' } }, _currentChunk: { mnemonics: {} } };
+  const r = Object.assign(Object.create(BlockReader.prototype), { _root: { mnemonics: { 0x1021: 'actor_x', 0x22: 'pair+1' } }, _currentChunk: { mnemonics: {} } });
   const a = new DirectByte(0x21, 0x1021);
   resolve.call(r, a);
   assert.equal(a.label, 'D_actor_x');
@@ -84,4 +86,39 @@ test('the name and its define; a second byte for the same name keeps the number'
   const e = new DirectByte(0x30, 0x30);
   resolve.call(r, e);
   assert.equal(e.label, undefined);
+});
+
+test('indexed absolute and long operands below $100 are fields of the slot', async () => {
+  const { FieldAddress } = await import('../../dist/index.mjs');
+  const mark = (part, addr) => {
+    const handler = Object.create(AddressingModeHandler.prototype);
+    Object.assign(handler, { _blockReader: { _currentAsmBlock: part } });
+    const operands = [addr];
+    handler.markField(operands, byY);
+    return operands[0];
+  };
+  let byY = false;
+  const abs = mark({ direct: 0, index: 0x0F00 }, new Address(0x81, 0x24, 'Hi', true));
+  assert.ok(abs instanceof FieldAddress);
+  assert.equal(abs.field, 0x0F24);
+  assert.equal(mark({ direct: 0, index: 0x0F00 }, new Address(0x7E, 0x60, 'Hi', false)).field, 0x0F60);
+  // without index: a field all the same (kept as a number), without direct page names: unchanged
+  const plain = mark({ direct: 0 }, new Address(0x81, 0x24, 'Hi', true));
+  assert.ok(plain instanceof FieldAddress);
+  assert.equal(plain.field, undefined);
+  assert.ok(!(mark({}, new Address(0x81, 0x24, 'Hi', true)) instanceof FieldAddress));
+  assert.ok(!(mark({ direct: 0, index: 0x0F00 }, new Address(0x81, 0x124, 'Hi', true)) instanceof FieldAddress));
+  byY = true;
+  assert.equal(mark({ direct: 0, index: 0x0880, indexY: 0x0F00 }, new Address(0x81, 0x24, 'Hi', true)).field, 0x0F24);
+  byY = false;
+  assert.equal(mark({ direct: 0, index: 0x0880, indexY: 0x0F00 }, new Address(0x81, 0x24, 'Hi', true)).field, 0x08A4);
+
+  const r = Object.assign(Object.create(BlockReader.prototype), { _root: { mnemonics: { 0x0F24: 'obj_y', 0x0F60: 'obj_z' } }, _currentChunk: { mnemonics: {} } });
+  BlockReader.prototype.resolveField.call(r, abs);
+  assert.equal(abs.label, 'F_obj_y');
+  assert.equal(r._currentChunk.mnemonics.F_obj_y, '0024');
+  const long = new FieldAddress(0x7E, 0x60, 'Hi', false, 0x0F60);
+  BlockReader.prototype.resolveField.call(r, long);
+  assert.equal(long.label, 'FL_obj_z');
+  assert.equal(r._currentChunk.mnemonics.FL_obj_z, '7E0060');
 });

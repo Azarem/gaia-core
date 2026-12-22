@@ -8,6 +8,7 @@ import {
   Byte,
   Word,
   DirectByte,
+  FieldAddress,
 } from '../../types';
 import { RomDataReader } from './reader';
 import { StackOperations } from './stack';
@@ -69,11 +70,13 @@ export class AddressingModeHandler {
       case 'AbsoluteIndexedX':
       case 'AbsoluteIndexedY':
         this.handleAbsoluteMode(code.mnem, undefined, context.nextAddress, reg.value['dataBank'], operands, reg);
+        if (code.mode !== 'Absolute') this.markField(operands, code.mode === 'AbsoluteIndexedY');
         break;
 
       case 'AbsoluteLong':
       case 'AbsoluteLongIndexedX':
         this.handleAbsoluteLongMode(code.mnem, operands, reg);
+        if (code.mode !== 'AbsoluteLong') this.markField(operands, false);
         break;
 
       case 'BlockMove':
@@ -192,6 +195,22 @@ export class AddressingModeHandler {
     operands.push(new Byte(this._dataReader.readByte()));
   }
 
+  /**
+   * An indexed operand below `$100` (`$0024, Y`, `$7E0060, X`) reads a field of the slot in the index register. In a
+   * part with direct page names it becomes a FieldAddress: named after the mnemonic at index + offset when the part has
+   * an `index`, otherwise kept as a number (never named after the direct page variable at that address).
+   */
+  private markField(operands: unknown[], byY: boolean): void {
+    const part = this._blockReader._currentAsmBlock;
+    const addr = operands[operands.length - 1];
+    if (part?.direct === undefined || !(addr instanceof Address) || addr instanceof FieldAddress) return;
+    if (addr.offset >= 0x100) return;
+    if (!addr.isShort && (addr.bank & 0x7F) !== 0 && addr.bank !== 0x7E) return;
+    const index = byY ? part.indexY ?? part.index : part.index;
+    const field = index !== undefined ? (index + addr.offset) & 0xFFFF : undefined;
+    operands[operands.length - 1] = new FieldAddress(addr.bank, addr.offset, addr.mode, addr.isShort, field);
+  }
+
   private handleDirectPageMode(mode: string, operands: unknown[]): void {
     const value = this._dataReader.readByte();
     const direct = this._blockReader._direct;
@@ -203,8 +222,9 @@ export class AddressingModeHandler {
         operands.push(new DirectByte(value, (direct + value) & 0xFFFF));
         return;
       }
-      if (part.index !== undefined) {
-        operands.push(new DirectByte(value, (direct + part.index + value) & 0xFFFF));
+      const index = mode === 'DirectPageIndexedY' ? part.indexY ?? part.index : part.index;
+      if (index !== undefined) {
+        operands.push(new DirectByte(value, (direct + index + value) & 0xFFFF));
         return;
       }
     }
