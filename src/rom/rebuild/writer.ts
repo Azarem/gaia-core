@@ -17,16 +17,36 @@ import { RomProcessor as RebuildProcessor } from './processor';
 import { Op } from '../../types/assembly';
 import { CpuMode, MemoryMapMode } from '../../types/addressing';
 //import { ConditionBlock } from './assembler';
-/** The byte sum of `length` bytes from `start`, with a part shorter than a power of two repeated up to it */
-function mirroredSum(buf: Uint8Array, start: number, length: number, mask: number): number {
-  while (mask && !(length & mask)) mask >>= 1;
+/**
+ * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
+ * power of two) repeated until it is as long as the first part.
+ */
+function mirroredSum(buf: Uint8Array, start: number, length: number): number {
+  if (!length) return 0;
+  let part = 1;
+  while (part * 2 <= length) part *= 2;
   let sum = 0;
-  for (let i = start; i < start + mask; i++) sum += buf[i];
-  let rest = length - mask;
+  for (let i = start; i < start + part; i++) sum += buf[i];
+  const rest = length - part;
   if (!rest) return sum;
-  let restSum = mirroredSum(buf, start + mask, rest, mask >> 1);
-  while (rest < mask) { rest += rest; restSum += restSum; }
-  return sum + restSum;
+  let span = 1;
+  while (span < rest) span *= 2;
+  return sum + mirroredSum(buf, start + part, rest) * (part / span);
+}
+
+/**
+ * The smallest size of at least `size` bytes that is a power of two, or a power of two plus a smaller one of at least
+ * 1 Mbit. Emulators and tools mirror other sizes differently (some count whole Mbits only), so no header checksum
+ * would be valid in all of them.
+ */
+function cartridgeSize(size: number): number {
+  let whole = 1 << 10;
+  while (whole < size) whole *= 2;
+  const half = whole / 2;
+  for (let rest = 0x20000; rest < half; rest *= 2) {
+    if (half + rest >= size) return half + rest;
+  }
+  return whole;
 }
 
 /**
@@ -56,7 +76,7 @@ export class RomWriter {
 
   public allocate(pages: number): void {
     if(this.root.config.memoryMode !== MemoryMapMode.Lo && (pages & 1) !== 0) pages++;
-    const size = pages * RomProcessingConstants.PAGE_SIZE;
+    const size = cartridgeSize(pages * RomProcessingConstants.PAGE_SIZE);
     let bits = 0;
     let target = 1 << 10; // 1KB
 
@@ -184,21 +204,17 @@ export class RomWriter {
   public writeChecksum(values: any): void {
     const buf = this.outBuffer!;
 
-    let sum = 0;
-    for (let i = 0; i < buf.length; i++) sum += buf[i];
-
-    // The header checksum of a ROM whose size is not a power of two sums the rest of the ROM mirrored up to the next
-    // power of two, as the cartridge mapping repeats it (a 1.5 MiB ROM: the first MiB plus the last 512 KiB twice).
-    const headerSum = mirroredSum(buf, 0, buf.length, 0x800000);
-    const comp = ~headerSum;
+    // Summed with the checksum 0 and the complement $FFFF, as writeHeaders left them
+    const sum = mirroredSum(buf, 0, buf.length) & 0xFFFF;
+    const comp = sum ^ 0xFFFF;
 
     for(const header of this.root.headers) {
       if(header.condition && !eval(header.condition)) continue;
       let pos = new Address(header.bank, header.address, this.root.config.memoryMode).toLocation();
       for(const part of header.parts) {
         if(part.name === 'checksum') {
-          buf[pos] = headerSum & 0xFF;
-          buf[pos + 1] = (headerSum >> 8) & 0xFF;
+          buf[pos] = sum & 0xFF;
+          buf[pos + 1] = (sum >> 8) & 0xFF;
         } else if(part.name === 'compliment') {
           buf[pos] = comp & 0xFF;
           buf[pos + 1] = (comp >> 8) & 0xFF;

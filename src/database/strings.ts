@@ -104,6 +104,11 @@ export class DbStringType {
   public greedyTerminator: boolean;
   public dictionaries: Record<string, DbStringDictionary>;
   public dictionaryLookup: { text: string, id: number }[];
+  /**
+   * How a rebuild picks the dictionary entries of a string. `longest` (default): the longest entry first, wherever it is
+   * in the string, then the next. `leftToRight`: from the start of the string, the longest entry that fits at each place.
+   */
+  public dictionaryOrder: 'longest' | 'leftToRight';
   public modifiers?: Record<number, Record<string, string>>;
 
   constructor(data: Partial<DbStringType>) {
@@ -126,6 +131,8 @@ export class DbStringType {
     this.dictionaryLookup = Object.values(this.dictionaries)
       .flatMap((y) => y.entries.map((z, ix) => ({ text: z, id: ((y.command ?? 0) << 8) | ((y.base ?? 0) + ix) })))
       .sort((a, b) => b.text.length - a.text.length);
+    this.dictionaryOrder = data.dictionaryOrder ?? 'longest';
+    if(this.dictionaryOrder !== 'longest' && this.dictionaryOrder !== 'leftToRight') throw new Error(`Unknown dictionaryOrder ${this.dictionaryOrder}`);
     this.modifiers = data.modifiers;
   }
 }

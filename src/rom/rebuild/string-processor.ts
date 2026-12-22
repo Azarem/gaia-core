@@ -83,9 +83,50 @@ export class StringProcessor {
     }
   }
 
+  /** Whether `ix` lies inside a `[command]` of the string, after its opening and before the end of its closing bracket */
+  private static insideCommand(str: string, ix: number): boolean {
+    return ix > 0 && str.lastIndexOf('[', ix - 1) > str.lastIndexOf(']', ix - 1);
+  }
+
+  /**
+   * Replaces the dictionary entries in a string by their commands, in the order the string type asks for. An entry may
+   * hold whole commands (`[82] `), but none starts or ends inside one: a label or a value in there is not text.
+   */
+  public static applyDictionaries(str: string, stringType: DbStringType): string {
+    const entries = stringType.dictionaryLookup;
+    const command = (id: number) => `[${id.toString(16).toUpperCase()}]`;
+    const fits = (at: number, text: string) => !this.insideCommand(str, at) && !this.insideCommand(str, at + text.length);
+
+    if (stringType.dictionaryOrder === 'leftToRight') {
+      let out = '';
+      for (let x = 0; x < str.length;) {
+        const entry = entries.find(e => str.startsWith(e.text, x) && fits(x, e.text));
+        if (entry) {
+          out += command(entry.id);
+          x += entry.text.length;
+          continue;
+        }
+        const end = str[x] === '[' ? str.indexOf(']', x) + 1 : 0;
+        const next = end || x + 1;
+        out += str.substring(x, next);
+        x = next;
+      }
+      return out;
+    }
+
+    for (const { text, id } of entries) {
+      let index = 0;
+      while ((index = str.indexOf(text, index)) >= 0) {
+        if (!fits(index, text)) { index++; continue; }
+        str = str.substring(0, index) + command(id) + str.substring(index + text.length);
+        index = 0;
+      }
+    }
+    return str;
+  }
+
   private processString(str: string, typeChar: string, isRaw: boolean): void {
     const stringType = this.stringCharLookup[typeChar];
-    const dictionaries = stringType.dictionaryLookup;
     const cmdLookup = stringType.commands;
     let currentLayer = stringType.layers[0];
 
@@ -95,14 +136,7 @@ export class StringProcessor {
 
     // A raw string (type marked `!`, such as a dictionary's own entries on ROM) is written as it is; any other
     // string has every dictionary entry it contains replaced by the entry's command.
-    if (!isRaw) {
-      for(const dictionary of dictionaries) {
-        let index : number;
-        while((index = str.indexOf(dictionary.text)) >= 0) {
-          str = str.substring(0, index) + `[${(dictionary.id).toString(16).toUpperCase()}]` + str.substring(index + dictionary.text.length);
-        }
-      }
-    }
+    if (!isRaw) str = StringProcessor.applyDictionaries(str, stringType);
 
 
     for (let x = 0; x < str.length; x++) {

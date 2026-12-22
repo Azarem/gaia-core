@@ -383,7 +383,7 @@ export class BlockWriter {
           }
         }
 
-        objLines = [`$${isArray ? '#' : ''}${addr.isShort ? addr.toOffsetString() : addr.toString()}`];
+        objLines = [`${isArray ? '#' : ''}$${addr.isShort ? addr.toOffsetString() : addr.toString()}`];
         break;
 
       case ObjectType.ByteArray:
@@ -592,7 +592,9 @@ export class BlockWriter {
         let name = '';
         
         if (adrs.isROM) {
-          name = this._referenceManager.resolveName(adrs.toLocation(), addressType, false, this._currentBlock);
+          // the bank byte as encoded (3-byte references), so another mirror than the rebuild's own choice is kept
+          name = this._referenceManager.resolveName(adrs.toLocation(), addressType, false, this._currentBlock,
+            addressType === AddressType.Address ? rawAddr : undefined);
         } else if(addressType === AddressType.Offset) {
           name = adrs.offset.toString(16).toUpperCase().padStart(4, '0');
         } else {

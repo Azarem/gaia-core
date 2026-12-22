@@ -1253,6 +1253,7 @@ Each key in `stringTypes.json` defines a complete string type with its encoding,
 | `layers` | Array of character map layers — defines the byte-to-character mapping |
 | `commands` | Object mapping command names to their binary encoding and parameter types |
 | `dictionaries` | Optional compression dictionaries — lookup tables for common words/phrases |
+| `dictionaryOrder` | Optional: how the rebuild picks dictionary entries. `"longest"` (default): the longest entry first, anywhere in the string. `"leftToRight"`: from the start of the string, the longest entry that fits at each place (see [7B.6](#7b6-string-dictionaries)) |
 
 ### 7B.4 Character map layers
 
@@ -1376,6 +1377,8 @@ Games may use dictionary compression for strings — common words and phrases st
 | `entries` | Array of strings indexed by the parameter byte — `[LU1:5]` inserts `entries[5]` |
 
 On rebuild, every dictionary entry found in a string is replaced by its command, including a string that is one entry and nothing else (such as a one-kanji name). The entries that a game stores as strings on ROM (the dictionary's own definitions) must therefore be typed raw with a trailing `!`, so they are written as they are: the pointer table that lists them is `&DialogString!`, and its target strings extract as `` `Attack `! ``. A dictionary whose entries are not stored as strings (e.g. kanji drawn from a font, as Robotrek JP's `K1`–`K3` or Romancing SaGa's `K`) needs no raw part.
+
+Games compress their texts in different orders. With the entries `ab` and `bcd`, `abcd` becomes `a` + `bcd` by default and `ab` + `cd` with `"dictionaryOrder": "leftToRight"` (Brain Lord). If strings do not rebuild to the size of their part, try the other order. Text inside a `[command]`, such as a label in `[FC:2,@text_08F0C6]`, is never replaced; an entry may still hold a whole command (`"[82] "`). An address inside a string gets the same bank-mirror suffix (`.bC0`) as any other `@` reference.
 
 ### 7B.7 How strings appear in extracted ASM
 

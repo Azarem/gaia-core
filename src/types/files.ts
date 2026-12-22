@@ -141,18 +141,13 @@ export function combineHeader(
   header: Uint8Array | null,
   type: BinType
 ): Uint8Array {
-  let totalLength = length + (header ? header.length : 0);
-  if (type === BinType.Palette && length < 0x200) {
-    totalLength += (0x200 - length);
-  }
-  const result = new Uint8Array(totalLength);
+  // A palette keeps its ROM size. It used to be padded to 0x200 bytes so YY-CHR could open it, which made the
+  // rebuild of a short palette grow. TODO: YY-CHR compatibility belongs in an export step or a Gaia viewer.
+  void type;
+  const result = new Uint8Array(length + (header ? header.length : 0));
   let offset = 0;
   if (header) { result.set(header, offset); offset += header.length; }
   result.set(data.slice(position, position + length), offset);
-  offset += length;
-  if (type === BinType.Palette && length < 0x200) {
-    result.fill(0, offset, offset + (0x200 - length));
-  }
   return result;
 }
 
