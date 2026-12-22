@@ -183,7 +183,6 @@ export class RomLayout {
    */
   private organizePinned(): number {
     const PAGE = RomProcessingConstants.PAGE_SIZE;
-    if (this.sfxFiles.length) throw new Error('pinnedLayout does not support packed sfx (sfxPack Sequential/Striped) yet');
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80
       : this.config.memoryMode === MemoryMapMode.ExHi ? 0x100
       : 0x40;
@@ -193,6 +192,16 @@ export class RomLayout {
     const header = this.config.memoryMode === MemoryMapMode.Lo ? PAGE
       : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
     if (header) reserved.push([header - RomProcessingConstants.SNES_HEADER_SIZE, header]);
+
+    // Packed sfx have no files.json entry: they go back where extraction read them, from sfxLocation in id order
+    if (this.sfxFiles.length) {
+      const ranges = this.placePinnedSfx();
+      if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
+        throw new Error('Packed sfx overlap the internal header or run past the end of the ROM');
+      }
+      reserved.push(...ranges);
+      console.log(`Pinned sfx: ${this.sfxFiles.length} files from ${this.config.sfxLocation.toString(16).toUpperCase().padStart(6, '0')}`);
+    }
 
     const pinned = new Set<ChunkFile>();
     const packages = groupPackages(this.unmatchedFiles);
@@ -278,6 +287,45 @@ export class RomLayout {
     }
 
     return Math.max(page, Math.ceil(maxEnd / PAGE));
+  }
+
+  /**
+   * Lays the packed sfx out from config.sfxLocation in id order, as extraction reads them:
+   * Sequential runs straight on; Striped skips the other half of the bank when it crosses a page,
+   * so a file that crosses is split there and its remainder becomes a Binary file of its own.
+   * Unchanged sfx land on their original bytes. Returns the ranges they take.
+   */
+  private placePinnedSfx(): [number, number][] {
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    const ranges: [number, number][] = [];
+    let pos = this.config.sfxLocation;
+    let runStart = pos;
+    const queue = [...this.sfxFiles];
+    while (queue.length) {
+      const file = queue.shift()!;
+      file.location = pos;
+      console.log(`  ${pos.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
+      const pageEnd = (Math.floor(pos / PAGE) + 1) * PAGE;
+      const over = pos + file.size - pageEnd;
+      if (this.sfxPackType === 'Striped' && over > 0 && file.rawData) {
+        const binType = Object.values(this.root.fileTypes).find(x => x.type === BinType.Binary)!;
+        const tail = new ChunkFile(binType, file.name + '_2', 0, 0);
+        const end = file.rawData.length - over;
+        tail.rawData = file.rawData.slice(end);
+        tail.size = tail.rawData.length;
+        this.srcFiles.push(tail);
+        queue.unshift(tail);
+        file.sizeHeader = file.rawData.length;
+        file.rawData = file.rawData.slice(0, end);
+        file.size -= over;
+        ranges.push([runStart, pageEnd]);
+        pos = runStart = pageEnd + PAGE;
+        continue;
+      }
+      pos += file.size;
+    }
+    ranges.push([runStart, pos]);
+    return ranges;
   }
 
   private testDepth(startIndex: number, depth: number, remain: number, asmMode: boolean): boolean {
