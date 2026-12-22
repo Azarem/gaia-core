@@ -223,10 +223,13 @@ export class ReferenceManager {
    * through several mirrors; the rebuild writer derives the bank byte from the label's ROM location
    * (`Address.fromLocation`). When the game encoded another mirror, the suffix tells the writer which high bits
    * (bank & $C0) to keep, so the rebuild is byte-exact. Empty when the writer's choice already matches.
+   * With config.bankMirror, a reference to the bank alone (`^label`, `*label`) gets the suffix too.
    */
   public bankMirrorSuffix(location: number, type: AddressType, snes?: number): string {
-    if (snes === undefined || type !== AddressType.Address) return '';
-    const written = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode).bank;
+    if (snes === undefined) return '';
+    const bankOnly = type === AddressType.Bank || type === AddressType.WBank;
+    if (type !== AddressType.Address && !(bankOnly && this.root.config.bankMirror !== undefined)) return '';
+    const written = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode, this.root.config.bankMirror).bank;
     const encoded = (snes >> 16) & 0xFF;
     if ((written & 0xC0) === (encoded & 0xC0)) return '';
     return `${RomProcessingConstants.BANK_MIRROR_SUFFIX}${(encoded & 0xC0).toString(16).toUpperCase().padStart(2, '0')}`;

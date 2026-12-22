@@ -61,6 +61,7 @@ export class TransformProcessor {
 
     let type = AddressType.Offset;
     let loc : number | undefined;
+    let snes : number | undefined;
 
     if (transform === '' || transform[0] === '$') {
       const offset = operand && 'value' in operand ? operand['value'] : operand as number;
@@ -72,9 +73,12 @@ export class TransformProcessor {
     } else if(transform.match(/^[*^][A-Fa-f0-9]{6}$/)) {
       loc = parseInt(transform.substring(1), 16);
       type = Address.typeFromCode(transform[0]);
+      // keep the bank byte the ROM has, so its mirror survives the rebuild (`^label.bC0`)
+      const bank = typeof operand === 'object' && 'value' in operand ? operand['value'] : operand;
+      if (typeof bank === 'number') snes = (bank & 0xFF) << 16 | loc & 0xFFFF;
     }
 
-    return loc !== undefined ? new LocationWrapper(loc, type) : transform;
+    return loc !== undefined ? new LocationWrapper(loc, type, snes) : transform;
   }
 
   private cleanTransformName(transform: string): string {

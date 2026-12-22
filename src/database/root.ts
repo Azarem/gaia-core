@@ -25,6 +25,14 @@ import { DbHeader } from './header';
 import { AsmBlock } from '../types/assembly';
 import { decodeBase64 } from '../utils/base64';
 
+/** config.json `bankMirror`: the hex digits of the `.bXX` suffix ("C0"). */
+export function parseBankMirror(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const mirror = typeof value === 'number' ? value : /^[048C]0$/i.test(String(value)) ? parseInt(String(value), 16) : NaN;
+  if (![0x00, 0x40, 0x80, 0xC0].includes(mirror)) throw new Error(`config bankMirror must be "00", "40", "80" or "C0", not ${JSON.stringify(value)}`);
+  return mirror;
+}
+
 /**
  * Main database root class
  * Converted from GaiaLib/Database/DbRoot.cs
@@ -257,7 +265,7 @@ export class DbRootUtils {
       return acc;
     }, {} as Record<string, DbFileType>);
 
-    const cfg = module.config;
+    const cfg = { ...module.config, bankMirror: parseBankMirror(module.config.bankMirror) };
 
     const compression = resolveCompression(cfg.compression);
 

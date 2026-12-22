@@ -13,6 +13,7 @@ export class DbScene {
         this.assets = data.assets ?? [];
 
         if(!this.name) throw new Error('Scene name is required');
-        if(!this.id) throw new Error('Scene id is required');
+        // 0 is a valid id (the first map record of a game); only a missing id is an error
+        if(data.id === undefined || data.id === null) throw new Error('Scene id is required');
     }
 }

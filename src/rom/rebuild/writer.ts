@@ -439,7 +439,7 @@ export class RomWriter {
               label = label.substring(ix);
             }
 
-            // bank-mirror suffix ($@label.bC0): high bits of the bank byte the original ROM used
+            // bank-mirror suffix ($@label.bC0, #$^label.bC0): high bits of the bank byte the original ROM used
             let bankMirror: number | null = null;
             const mirrorMatch = RomProcessingConstants.BANK_MIRROR_REGEX.exec(label);
             if (mirrorMatch) {
@@ -567,7 +567,7 @@ export class RomWriter {
             //   currentObj = new Long((oddBank << 15) | (loc & 0x7FFF));
             //   continue;
             } else if(!isRelative && type !== AddressType.Location) {
-              const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode);
+              const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror);
               loc = address.toInt();
               if (bankMirror !== null) loc = (loc & 0x3FFFFF) | (bankMirror << 16);
             }

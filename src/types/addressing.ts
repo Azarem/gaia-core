@@ -120,8 +120,13 @@ export class Address {
       : ((((this.bank & 0x3F) << 16) | (this.offset & 0xFFFF)) + 0x1000000);
   }
 
-  public static fromLocation(value: number, mode: MemoryMapMode, cpuMode: CpuMode): Address {
-    let bankFlag = cpuMode === CpuMode.Fast ? Address.FAST_BANK_FLAG : 0;
+  /**
+   * The SNES address of a ROM location. `mirror` (config.bankMirror: 0x00, 0x40, 0x80 or 0xC0) picks the bank mirror
+   * where the location has more than one; without it, it follows from the CPU mode ($80+ in FastROM, else $00+).
+   * The lower 32 KB of a HiROM bank exist only in $40+ and $C0+ and are always written as $C0+.
+   */
+  public static fromLocation(value: number, mode: MemoryMapMode, cpuMode: CpuMode, mirror?: number): Address {
+    let bankFlag = mirror ?? (cpuMode === CpuMode.Fast ? Address.FAST_BANK_FLAG : 0);
     if(mode === MemoryMapMode.Lo) {
       return new Address((value >> 15) & 0x7F | bankFlag, (value & 0x7FFF) | 0x8000, mode);
     }

@@ -150,6 +150,7 @@ my-game-baserom/
 | `gameVersion` | Version number (usually 0) | Header byte $FFDB/$7FDB |
 | `compression` | Compression algorithm (`"QuintetLZ"`, `"None"`, etc.) | Game-specific; analyze compressed data blocks |
 | `pinnedLayout` | Optional, opt-in. `true`: on rebuild every file and block whose size is unchanged stays at its original location (`files.json` start, or a block's first part); files and blocks whose size changed are packed into the space left, page by page. Default (absent or `false`): the packer places everything freely. | Use when data must stay where the original ROM had it, e.g. a HiROM baserom whose data moves from blocks to `files.json` |
+| `bankMirror` | Optional, opt-in. `"00"`, `"40"`, `"80"` or `"C0"`: the bank mirror of every reference without a `.bXX` suffix (see [Bank-mirror suffix](#bank-mirror-suffix-on-3-byte-references)). Default: `80` in FastROM, `00` in SlowROM. Also lets `^label` and `*label` carry the suffix. | Look at the suffixes of a first extraction. If nearly all are the same (Brain Lord: 8,180 of 8,221 were `.bC0`), set that value and only the exceptions keep one |
 | `nativeCop` | Label name for the COP vector handler | Native COP vector at $FFE4 (HiROM) |
 | `nativeNmi` | Label name for the NMI handler | Native NMI vector at $FFEA |
 | `nativeIrq` | Label name for the IRQ handler | Native IRQ vector at $FFEE |
@@ -1618,6 +1619,8 @@ The engine processes annotations in `TransformProcessor.applyTransform()`:
 
 **`^XXXXXX` (bank byte):** The operand at this position is a single bank byte. The `XXXXXX` is the ROM location it references. The engine uses `AddressType.Bank` to emit a `^` prefix in the output (e.g., `^PartName`).
 
+**Bank numbers in code:** a bank loaded as a plain number (`LDA #$C5`) breaks as soon as its target moves to another bank. Give each one a `^` or `*` annotation. Where the code picks the target from a table, name one of the things it picks from: they must stay in one bank anyway, since the table holds 2-byte pointers.
+
 **`*XXXXXX` (word bank):** The 2-byte operand is the bank portion of a reference, stored as a word. The `XXXXXX` is the target ROM location. The engine uses `AddressType.WBank` to emit a `*` prefix in the output.
 
 **`#$XXXX` (literal):** No resolution is performed — the engine outputs the annotation string literally. Use for operands that are numeric constants, not address references.
@@ -1959,6 +1962,8 @@ The assembler uses sigils to encode address reference sizes:
 #### Bank-mirror suffix on 3-byte references
 
 The SNES reaches each ROM bank through several mirrors (HiROM: `$C0`–`$FF`, `$80`–`$BF` for the upper 32 KB, `$00`–`$3F` for the upper 32 KB). The rebuild writer derives the bank byte of a `@` reference from the label's ROM location (`Address.fromLocation`: in HiROM `$C0+` for the lower 32 KB of a bank, `$80+` for the upper 32 KB in FastROM). When the game encoded another mirror, the extractor appends `.bXX`, where `XX` is the original bank byte AND `$C0` (`00`, `40`, `80` or `C0`): `JSL $@chunk_000000.code_002DE8.bC0`, `LDA $@data_010000.table_016F39+4.b00`. The writer keeps the bank number from the label and takes the high two bits from the suffix, so the reference stays byte-exact and still follows the label if it moves. The suffix appears only where the writer's own choice differs, so existing extractions that already rebuild identically get none. A 3-byte reference that has no label to point at is written as the encoded SNES address (`$@C16F39`), not as a file-offset hex string.
+
+With `bankMirror` in `config.json` that value takes the place of the writer's own choice, and the suffix appears only where the ROM has another mirror. The lower 32 KB of a HiROM bank are always written as `$C0+`, because the lower banks do not show them. References to the bank alone (`#$^label`, `#$*label`) then get the suffix too (`#$^label.b80`); without `bankMirror` they never do, and a `^` to the upper half of a HiROM bank rebuilds only if the game used the writer's mirror.
 
 #### Address type sigils (used internally and in labels.json output)
 

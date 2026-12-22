@@ -28,4 +28,9 @@ export interface DbConfig {
   emitLineTracking?: boolean;
   /** Opt-in: every file and block whose rebuilt size equals its original size stays at its original location; the others are packed into the space left. */
   pinnedLayout?: boolean;
+  /**
+   * Opt-in: the bank mirror of references without a `.bXX` suffix: 0x00, 0x40, 0x80 or 0xC0. config.json has it as the
+   * hex digits of the suffix ("C0"). Default: $80+ in FastROM, $00+ in SlowROM. Also turns the suffix on for `^label`.
+   */
+  bankMirror?: number;
 } 
