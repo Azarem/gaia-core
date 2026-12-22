@@ -1,10 +1,12 @@
 import { BinType } from './resources';
 import { AsmBlock, AsmBlockUtils } from './assembly';
-import { DbFile, DbFileType } from '../database/files';
+import { DbFile, DbFileType, type DbOffsetTable } from '../database/files';
 import { DbBlock } from '../database/blocks';
 import { ICompressionProvider } from './compression';
+import { resolveCompression } from '../compression';
 import { MemoryMapMode } from './addressing';
 import { ReferenceManager } from '../rom/extraction/references';
+import { dataRanges } from '../rom/halves';
 
 /**
  * Chunk file for ROM processing
@@ -21,6 +23,8 @@ export class ChunkFile {
   includeLookup?: Record<string, AsmBlock>;
   bank?: number;
   compressed?: boolean;
+  /** Algorithm named by files.json or the file type; undefined = config.compression. */
+  compression?: string;
   upper?: boolean;
   rawData?: Uint8Array | null;
   textData?: string;
@@ -39,6 +43,11 @@ export class ChunkFile {
   originalSize?: number;
   /** From files.json: the file may span a 32 KB page boundary at its original location. */
   crossPage?: boolean;
+  /** From files.json: the file goes on in the same half of the next bank; its rawData is the joined data. */
+  split?: boolean;
+  /** From files.json: files placed together in their original order, and the offsets to them. */
+  package?: string;
+  offsetTable?: DbOffsetTable;
 
   constructor(type: DbFileType, name: string, size: number = 0, location: number = 0) {
     this.type = type;
@@ -47,6 +56,7 @@ export class ChunkFile {
     this.location = location;
     this.mnemonics = {};
     this.compressed = type.compressed;
+    this.compression = type.compression;
     this.isFile = !type.isBlock;
     this.struct = type.struct ?? undefined;
     this.base = type.base ?? undefined;
@@ -55,16 +65,28 @@ export class ChunkFile {
   
   public enrichWithRawDataFromDbFile(file: DbFile, rom: Uint8Array, compression: ICompressionProvider | undefined): void {
     this.upper = file.upper ?? this.type.upper ?? this.upper;
-    this.size = file.end - file.start;
+    this.size = file.size;
     this.location = file.start;
     this.base = file.base ?? this.type.base ?? this.base;
     this.group = file.group ?? this.group;
     this.scene = file.scene ?? this.scene;
     this.compressed = file.compressed ?? this.type.compressed ?? this.compressed;
+    this.compression = file.compression ?? this.type.compression ?? this.compression;
     this.struct = file.struct ?? this.type.struct ?? this.struct;
     this.isFile = true;
 
     let start = this.location;
+    if (file.split) {
+      // join the pieces, then read the file from the start of the joined data
+      const joined = new Uint8Array(this.size);
+      let at = 0;
+      for (const [from, to] of dataRanges(start, this.size, true)) {
+        joined.set(rom.subarray(from, to), at);
+        at += to - from;
+      }
+      rom = joined;
+      start = 0;
+    }
     let header: Uint8Array | null = null;
     const fileType = this.type;
 
@@ -80,8 +102,9 @@ export class ChunkFile {
     }
     let length = this.size;
     let fileData: Uint8Array;
-    if (this.compressed === true && compression) {
-      const expanded = compression.expand(rom, start, length);
+    const provider = this.compressed === true ? resolveCompression(this.compression, compression) : undefined;
+    if (provider) {
+      const expanded = provider.expand(rom, start, length);
       fileData = combineHeader(expanded, 0, expanded.length, header, fileType.type as BinType);
     } else {
       if (this.compressed !== undefined) {

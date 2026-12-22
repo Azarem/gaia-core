@@ -7,3 +7,4 @@ export * from './assembler-state';
 //export * from './assembler-context';
 export * from './string-processor';
 export * from './sorted-map';
+export * from './packages';

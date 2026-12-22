@@ -16,7 +16,7 @@ import { ChunkFile } from '../types/files';
 import type { TransformWarning } from '../types/transforms';
 import { DbScene } from './scenes';
 import { DbGroup } from './groups';
-import { CompressionAlgorithms } from '../compression';
+import { resolveCompression } from '../compression';
 import { DbGameRomModule } from './modules';
 import { BlockWriter } from '../rom/extraction/writer';
 import { BlockReader } from '../rom/extraction/blocks';
@@ -259,7 +259,7 @@ export class DbRootUtils {
 
     const cfg = module.config;
 
-    const compression = cfg.compression ? CompressionAlgorithms[cfg.compression]() : undefined;
+    const compression = resolveCompression(cfg.compression);
 
     
     const baseRomChunks = module.baseRomFiles?.map((file) => {
@@ -356,10 +356,14 @@ export class DbRootUtils {
         if (sourceFile) {
           chunkFile.location = sourceFile.start;
           chunkFile.originalLocation = sourceFile.start;
-          chunkFile.originalSize = sourceFile.end - sourceFile.start;
+          chunkFile.originalSize = sourceFile.size;
           chunkFile.crossPage = sourceFile.crossPage;
+          chunkFile.split = sourceFile.split;
+          chunkFile.package = sourceFile.package;
+          chunkFile.offsetTable = sourceFile.offsetTable;
           chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
           chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
+          chunkFile.compression = sourceFile.compression ?? chunkFile.compression;
           chunkFile.base = sourceFile.base ?? chunkFile.base;
           chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
         } else if (type.isBlock) {

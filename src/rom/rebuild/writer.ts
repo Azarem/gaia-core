@@ -16,6 +16,7 @@ import { DbEntryPoint, DbHeader, DbRoot } from '../../database';
 import { RomProcessor as RebuildProcessor } from './processor';
 import { Op } from '../../types/assembly';
 import { CpuMode, MemoryMapMode } from '../../types/addressing';
+import { dataRanges } from '../halves';
 //import { ConditionBlock } from './assembler';
 /**
  * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
@@ -304,9 +305,11 @@ export class RomWriter {
   // }
 
   public async writeFile(file: ChunkFile, fileLookup: Record<string, number>): Promise<number> {
-    const start = file.location;
+    // a split file is put together first, then copied piece by piece
+    const joined = file.split && file.rawData ? new Uint8Array(file.size) : undefined;
+    const start = joined ? 0 : file.location;
     let pos = start;
-    const buf = this.outBuffer!;
+    const buf = joined ?? this.outBuffer!;
 
     if (file.rawData) {
       // Write type-specific headers
@@ -342,6 +345,14 @@ export class RomWriter {
       while (remain > 0) {
         buf[pos++] = data[srcPos++];
         remain--;
+      }
+
+      if (joined) {
+        let at = 0;
+        for (const [from, to] of dataRanges(file.location, file.size, true)) {
+          this.outBuffer!.set(joined.subarray(at, at + to - from), from);
+          at += to - from;
+        }
       }
     } else {
       // Handle assembly parts

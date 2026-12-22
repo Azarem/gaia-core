@@ -324,6 +324,20 @@ Set in `config.json`:
 }
 ```
 
+#### WordRLE (used by Brain Lord for room maps)
+
+Run-length coding of 16-bit words: bits 0–8 the value, bits 9–15 the number of extra repeats (0–127). No header, no end mark. The game can only read such data packed, so it is packed on rebuild even with `"uncompress": true`.
+
+#### More than one algorithm in a ROM
+
+`config.json` `compression` is the default. A file type, or a single file, can name another one with its own `compression` property:
+
+```json
+"RoomMap": { "extension": "rmap", "type": "Binary", "compressed": true, "compression": "WordRLE" }
+```
+
+The order is `files.json`, then `fileTypes.json`, then `config.json`. An unknown name is an error. `config.json` `compression` may be `null` if only some types are compressed.
+
 #### Identifying unknown compression
 
 If you don't know the compression algorithm:
@@ -336,7 +350,7 @@ If you don't know the compression algorithm:
 
 #### The `uncompress` flag
 
-Setting `"uncompress": true` in `config.json` tells the engine to decompress assets during extraction and recompress during rebuild. This means extracted binary files contain the raw decompressed data, which is easier to edit.
+Setting `"uncompress": true` in `config.json` tells the engine to store these assets uncompressed on rebuild (with a zero-compression header the game understands). It does not apply to algorithms whose data the game can only read packed. This means extracted binary files contain the raw decompressed data, which is easier to edit.
 
 ### 1B.3 Setting up fileTypes.json
 
@@ -415,7 +429,8 @@ Setting `"uncompress": true` in `config.json` tells the engine to decompress ass
 |----------|-------------|
 | `extension` | File extension used during extraction (e.g., `.bin`, `.map`, `.pal`) |
 | `type` | Internal type name for the engine's processor |
-| `compressed` | Whether this type uses the ROM's compression algorithm (from `config.json`) |
+| `compressed` | Whether this type is compressed |
+| `compression` | Algorithm for this type, in place of the one in `config.json` |
 | `header` | Number of header bytes to skip/preserve. Positive = header before data, negative = header at end |
 | `struct` | Struct name from `structs.json` for structured binary types |
 | `base` | VRAM base tile offset for spritemaps |
@@ -454,9 +469,36 @@ Setting `"uncompress": true` in `config.json` tells the engine to decompress ass
 | `end` | Yes | ROM file offset where the asset ends (exclusive, decimal) |
 | `type` | Yes | Type name from `fileTypes.json` (e.g., `"Bitmap"`, `"Tilemap"`, `"Palette"`) |
 | `compressed` | No | Override the type's default compression setting (`true`/`false`) |
+| `compression` | No | Override the algorithm of the type (`"QuintetLZ"`, `"WordRLE"`) |
 | `upper` | No | Set `true` for data in the upper half of a bank ($8000–$FFFF offset within the bank). Used for `BitmapRaw` in HiROM games |
 | `crossPage` | No | Opt-in. `true` lets the file span a 32 KB page boundary at its original location. Only honoured with `config.json` `pinnedLayout`; without it (or when the file's size changed) the file must fit inside one page |
+| `split` | No | Opt-in, HiROM. `true`: the file keeps to one half of a bank and goes on in the same half of the next one (`$C4:FFFF` → `$C5:8000`). `start` and `end` are its real first and last place; the extracted file is the joined data, and the rebuild cuts it again |
+| `package` | No | Opt-in, needs `pinnedLayout`, HiROM. Files with the same package name stay together in their original order. See below |
+| `offsetTable` | No | For a file of a package: a table of offsets to other files of the package, recalculated on rebuild. See below |
 | `base` | No | Override the VRAM base tile offset for spritemaps |
+
+#### File packages: data in a fixed order with an offset table
+
+Some games keep their sound data (or other assets) as one package: files one after another, found through tables of offsets. Give each file the same `package` name, and the files that hold tables an `offsetTable`:
+
+```json
+"song_table": {"start": 447414, "end": 447672, "type": "SoundData", "package": "sound", "split": true,
+               "offsetTable": {"start": 2, "count": 32, "stride": 8, "size": 6, "bigEndian": true}},
+"song_00": {"start": 447672, "end": 450956, "type": "Song", "package": "sound", "split": true}
+```
+
+| `offsetTable` property | Description |
+|---|---|
+| `start` | Position of the first entry in the file (default 0) |
+| `count`, `stride` | Number of entries, and bytes from one to the next. An entry starts with a 32-bit offset, counted from the start of the file that holds the table (one half of each bank) |
+| `size` | Optional: position in the entry of the 16-bit size of the file the offset points at |
+| `bigEndian` | `true` for big-endian numbers |
+
+On rebuild the first file stays at its original place. After a file with another size, the others follow at the next even address. A file without `split` that does not fit into the rest of a bank half goes to the next bank, so leave `split` out for data the game reads without a bank change. The tables in the extracted files keep the original offsets: the rebuild finds the file each one pointed into and writes the new offset, and the new size if the file changed.
+
+- A package can grow only into space that nothing else needs. Data behind it is moved if it fits elsewhere (code only within its bank); otherwise the rebuild stops with "Unable to match". Leave the padding behind a package out of `blocks.json` to make it usable.
+- Files can be replaced, not added: a new entry has no original offset to follow. Other values that depend on the content, such as the loop point of a sample, are not recalculated.
+- This is not for games whose sounds are a plain list with a size in front of each: use `sfxLocation`/`sfxCount`.
 
 #### Extraction output
 

@@ -138,9 +138,7 @@ export class ReferenceManager {
   }
 
   public createFallbackName(location: number): string {
-    const fileMatch = this.root.files.find(x =>
-      x.start <= location && x.end > location
-    );
+    const fileMatch = this.root.files.find(x => x.contains(location));
 
     if (fileMatch) {
       const offset = location - fileMatch.start;

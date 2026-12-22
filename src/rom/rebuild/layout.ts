@@ -4,6 +4,8 @@ import { MemoryMapMode } from '../../types/addressing';
 import type { DbConfig } from '../../database/config';
 import type { DbRoot } from '../../database/root';
 import { BinType } from '../../types/resources';
+import { dataRanges } from '../halves';
+import { groupPackages, placePackage } from './packages';
 
 /**
  * ROM layout planner
@@ -54,6 +56,8 @@ export class RomLayout {
 
   public organize(): number {
     if (this.config.pinnedLayout) return this.organizePinned();
+    const packaged = this.unmatchedFiles.find(x => x.package);
+    if (packaged) throw new Error(`${packaged.name}: a file package needs pinnedLayout`);
     let stripeSfx = false;
     let page: number;
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80 
@@ -175,6 +179,7 @@ export class RomLayout {
    * (files.json start, or a block's first part); a file may span a 32 KB page boundary there only when
    * files.json marks it crossPage. Everything else is packed, page by page, into the space left between
    * the pinned ranges, with the same search as organize().
+   * File packages go first. One that has grown takes the space after it: what was there is packed elsewhere.
    */
   private organizePinned(): number {
     const PAGE = RomProcessingConstants.PAGE_SIZE;
@@ -189,26 +194,43 @@ export class RomLayout {
       : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
     if (header) reserved.push([header - RomProcessingConstants.SNES_HEADER_SIZE, header]);
 
-    const candidates = this.unmatchedFiles
-      .filter(f => f.originalLocation !== undefined && f.originalSize === f.size)
-      .sort((a, b) => a.originalLocation! - b.originalLocation!);
     const pinned = new Set<ChunkFile>();
-    let lastEnd = 0;
+    const packages = groupPackages(this.unmatchedFiles);
+    for (const [name, files] of packages) {
+      if (this.config.memoryMode === MemoryMapMode.Lo) throw new Error(`Package ${name}: file packages are for HiROM`);
+      placePackage(name, files);
+      for (const f of files) {
+        const ranges = dataRanges(f.location, f.size, f.split);
+        if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
+          throw new Error(`Package ${name}: no room for ${f.name} at ${f.location.toString(16).toUpperCase().padStart(6, '0')}`);
+        }
+        reserved.push(...ranges);
+        pinned.add(f);
+      }
+    }
+
+    const candidates = this.unmatchedFiles
+      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size)
+      .sort((a, b) => a.originalLocation! - b.originalLocation!);
+    const displaced: string[] = [];
     for (const f of candidates) {
-      const start = f.originalLocation!, end = start + f.size;
-      if (!f.crossPage && (start >> 15) !== ((end - 1) >> 15)) continue;
-      if (start < lastEnd) continue;
-      if (reserved.some(([a, b]) => start < b && end > a)) continue;
+      const start = f.originalLocation!;
+      const ranges = dataRanges(start, f.size, f.split);
+      if (!f.crossPage && ranges.some(([a, b]) => (a >> 15) !== ((b - 1) >> 15))) continue;
+      if (ranges.some(([start, end]) => reserved.some(([a, b]) => start < b && end > a))) {
+        displaced.push(f.name);
+        continue;
+      }
       f.location = start;
       pinned.add(f);
-      reserved.push([start, end]);
-      lastEnd = end;
+      reserved.push(...ranges);
     }
     reserved.sort((a, b) => a[0] - b[0]);
     const maxEnd = reserved.reduce((m, r) => Math.max(m, r[1]), 0);
     const rest = this.unmatchedFiles.filter(f => !pinned.has(f));
     this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...rest);
     console.log(`Pinned layout: ${pinned.size} files at their original location, ${rest.length} to place`);
+    if (packages.size && displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
 
     let page: number;
     for (page = 0; page < maxPages; page++) {

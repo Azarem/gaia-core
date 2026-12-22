@@ -1,9 +1,11 @@
 import { BinType } from '../../types/resources';
 import { ChunkFileUtils, type ChunkFile } from '../../types/files';
 import { RomLayout } from './layout';
+import { groupPackages, updateOffsetTables } from './packages';
 import { RomWriter } from './writer';
 import { Assembler, RomProcessingConstants } from '../..';
 import { DbRoot } from '../../database';
+import { resolveCompression } from '../../compression';
 import { AsmBlock } from '../../types/assembly';
 import type { TypedNumber } from '../../types/operands';
 
@@ -24,8 +26,7 @@ export class RomProcessor {
 
     const patches : ChunkFile[] = [];
     const asmFiles : ChunkFile[] = [];
-    const compression = this.writer.root.compression;
-    const canCompress = !!compression;
+    const defaultCompression = this.writer.root.compression;
     const conditionFiles = allFiles.map(file => file.name);
 
     if(modules) conditionFiles.push(...modules);
@@ -53,11 +54,12 @@ export class RomProcessor {
     }
 
     for(const file of allFiles) {
-      if(file.compressed === true && canCompress) {
-        if(this.writer.root.config.uncompress){
+      const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression) : undefined;
+      if(compression) {
+        if(this.writer.root.config.uncompress && !compression.alwaysPacked){
           file.compressed = false;
         } else {
-          let newData = compression!.compact(file.rawData!, file.type.header);
+          let newData = compression.compact(file.rawData!, file.type.header);
           if(file.type.header) newData = new Uint8Array([...file.rawData!.slice(0, file.type.header), ...newData]);
           file.rawData = newData;
           file.size = newData.length;
@@ -118,6 +120,7 @@ export class RomProcessor {
     // Assign locations
     const layout = new RomLayout(allFiles, this.writer.root);
     const pages = layout.organize();
+    updateOffsetTables(groupPackages(allFiles));
 
     // Rebase assemblies
     for (const file of asmFiles) ChunkFileUtils.rebase(file);
