@@ -67,6 +67,8 @@ export class BlockReader {
   // ChunkFile Processing State
   public _currentChunk: ChunkFile | null = null;
   public _currentAsmBlock: AsmBlock | null = null;
+  /** Jump targets made labels inside their routine (AddressingModeHandler.markInsideJump); re-read if they turn out to be routines */
+  public _insideJumps = new Set<number>();
   public _enrichedChunks: ChunkFile[] = [];
 
   constructor(romData: Uint8Array, root: DbRoot) {
@@ -524,11 +526,20 @@ export class BlockReader {
             };
             if (Array.isArray(entry.object)) visit(entry.object);
           }
-          if (!recordTypes.size && !stringTypes.size) continue;
-
-          let split = false;
           const end = part.location + part.size;
+          // a jump target read as a label inside its routine that a JSL, a pointer or a handler address read later made a routine
+          let routine = false;
+          if (this._insideJumps.size) for (let i = firstAtOrAfter(part.location + 1); i < keys.length && keys[i] < end; i++) {
+            const loc = keys[i];
+            if (!this._insideJumps.has(loc) || entryStarts.has(loc)) continue;
+            const registered = this._referenceManager.tryGetStruct(loc);
+            if (!registered.isSoft && registered.chunkType !== 'Branch') { routine = true; break; }
+          }
+          if (!routine && !recordTypes.size && !stringTypes.size) continue;
+
+          let split = routine;
           for (let i = firstAtOrAfter(part.location + 1); i < keys.length && keys[i] < end; i++) {
+            if (split) break;
             const loc = keys[i];
             if (entryStarts.has(loc)) continue;
             const registered = this._referenceManager.tryGetStruct(loc);

@@ -10,6 +10,7 @@ import {
   DirectByte,
   FieldAddress,
 } from '../../types';
+import { AsmBlockUtils } from '../../types/assembly';
 import { RomDataReader } from './reader';
 import { StackOperations } from './stack';
 import { TransformProcessor } from './transforms';
@@ -179,7 +180,7 @@ export class AddressingModeHandler {
 
     if (address.isROM) {
       const wrapper = new LocationWrapper(address.toLocation(), AddressType.Address, address.toInt());
-      if (this.isJumpInstruction(mnemonic)) {
+      if (this.isJumpInstruction(mnemonic) && !(mnemonic === 'JML' && this.markInsideJump(wrapper.location, reg, true))) {
         this._blockReader.noteType(wrapper.location, 'Code', false, reg);
       }
       if(mnemonic === 'JML') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
@@ -237,8 +238,10 @@ export class AddressingModeHandler {
       : nextAddress + this._dataReader.readSByte();
 
     //this._blockReader.noteType(relative, 'Code', false, reg);
-    this._blockReader._referenceManager.tryAddStruct(relative, "~Branch");
-    this._blockReader.updateRegisterState(relative, reg);
+    if (!this.markInsideJump(relative, reg)) {
+      this._blockReader._referenceManager.tryAddStruct(relative, "~Branch");
+      this._blockReader.updateRegisterState(relative, reg);
+    }
 
     //Add branch suggestion to immediately following instruction
     if(mnemonic === 'BRA' || mnemonic === 'BRL') this._blockReader.noteType(nextAddress, "~Branch", true, reg);
@@ -296,7 +299,9 @@ export class AddressingModeHandler {
     const addr = new Address(resolvedBank, refLoc, registers.mode, true);
     if (addr.isROM) {
       const wrapper = new LocationWrapper(addr.toLocation(), AddressType.Offset);
-      if (isJump) {
+      if (mnemonic === 'JMP' && !isIndexedIndirect && this.markInsideJump(wrapper.location, registers, true)) {
+        this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
+      } else if (isJump) {
         const type = isIndexedIndirect ? '&Code' : 'Code';
         const name = this._blockReader.noteType(wrapper.location, type, isPush, registers);
         if(mnemonic === 'JMP') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
@@ -311,6 +316,34 @@ export class AddressingModeHandler {
       // PEA of a value that is not a ROM address (a constant): write the operand as encoded, not the return address + 1
       operands.push(isPush ? new Address(resolvedBank, refLoc - 1, registers.mode, true) : addr);
     }
+  }
+
+  /**
+   * A branch, JMP or JML whose target lies inside the part being read goes to a place inside the same routine: the target
+   * becomes a soft Branch, a label inside the routine and not a routine of its own, also where a RTL, JML or JMP
+   * before it had only guessed a new routine (soft Code). The label keeps the name it had before. A hard type stays, and a JSL, a pointer or a handler address read later still makes it Code.
+   * A JSL, pointer or handler address read after the part was read makes the reader read the part again
+   * (BlockReader.reprocessReferencedRecords). Returns false when the target is outside the part or has a name of the
+   * project, which leaves the old handling.
+   */
+  private markInsideJump(location: number, reg: Registers, jump: boolean = false): boolean {
+    const part = this._blockReader._currentAsmBlock;
+    if (!part || !AsmBlockUtils.isInside(part, location)) return false;
+    const refs = this._blockReader._referenceManager;
+    // a label named in the project (not made up by the reader) keeps the handling it had: it may be a routine of its own
+    const named = refs.tryGetName(location);
+    if (named.found && !named.isSoft && !/^code_[0-9A-F]{6}$/i.test(named.referenceName!.replace(/^.*_(code_)/i, '$1'))) return false;
+    const struct = refs.tryGetStruct(location);
+    if (struct.found && !(struct.isSoft && (struct.chunkType === 'Code' || struct.chunkType === 'Branch'))) {
+      this._blockReader.updateRegisterState(location, reg);
+      return true;
+    }
+    // the label keeps the name it had: patches of other projects refer to code_ names of jump targets
+    if (jump ? !named.found || named.isSoft : !named.found && struct.found && struct.chunkType === 'Code') refs.nameTable.set(location, '~' + refs.createCodeLabel(location));
+    refs.structTable.set(location, '~Branch');
+    this._blockReader._insideJumps.add(location);
+    this._blockReader.updateRegisterState(location, reg);
+    return true;
   }
 
   private isJumpInstruction(mnemonic: string): boolean {
