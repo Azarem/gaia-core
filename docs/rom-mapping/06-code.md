@@ -143,9 +143,9 @@ Do this late, when references are known.
 
 `split-part` cannot see fall-through. The instruction before the cut must end the routine (`RTS`, `RTL`, `RTI`, `JMP`, `BRA`, `BRL`).
 
-Give every byte to one block only. When several blocks share a small routine (a common `COP [Die]`, for example), do not map a copy of it into each: map it once, let the others refer to it as `&owner.label`, and leave all of them without `movable`, so they stay in the same bank. A patch can give a block its own copy if it has to move.
+Give every byte to one block only. When several blocks share a small routine (a common `COP [Die]`, for example), do not map a copy of it into each: map it once, let the others refer to it as `&owner.label`, and leave all of them without `movable`, so they stay in the same bank. A patch can give a block its own copy and free it with [`?NOBANK`](../patch-development.md#nobank--free-a-file-from-its-bank) if it has to move.
 
-A block may be `movable` when nothing outside reaches it with a 2-byte reference, it reaches nothing outside that way, and no code holds its bank as a plain number. `audit` lists 2-byte references to movable blocks. `JSR`, `JMP` and `COP` references that end up in another bank only print "Cross bank call detected" on rebuild; treat that line as an error.
+A block may be `movable` when nothing outside reaches it with a 2-byte reference, it reaches nothing outside that way, and no code holds its bank as a plain number. `audit` lists 2-byte references to movable blocks. `JSR`, `JMP` and `COP` references that end up in another bank make the rebuild fail.
 
 ## Checks
 
@@ -153,4 +153,4 @@ A block may be `movable` when nothing outside reaches it with a 2-byte reference
 - [ ] Every routine ends, and none runs into data
 - [ ] Immediates match the logged M/X state
 - [ ] Branches land on instructions
-- [ ] No "Cross bank call detected"
+- [ ] The rebuild reports no reference to another bank, and `allowCrossBank` names unused code only

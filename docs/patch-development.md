@@ -100,6 +100,21 @@ Declares which ROM bank the **topmost content** (unlabeled code at the top of th
 
 **When to use:** Use `?BANK` when your new code must reside in a specific bank (e.g., for same-bank `$&` references from existing code, or hardware constraints like DMA source banks).
 
+### `?NOBANK` — Free a File From Its Bank
+
+```asm
+?NOBANK 'av69_lance'
+?NOBANK 'av6A_lance'
+```
+
+Removes the `?BANK` of the named `.asm` file for this build, so that the layout may place it in any bank. The file itself is not changed. Patches only (core 1.0.14 or later); one file per line.
+
+**When to use:** Files that share a routine through a 2-byte address have to stay in one bank. Once a patch gives each its own copy, they can be freed. Example: `gaia-iog-baserom/baserom/fixes-tweaks/SharedHandlers.patch.asm`.
+
+- A name that does not exist is an error.
+- If the freed file and another file still refer to each other with 2-byte addresses and end up in different banks, the [rebuild fails](#cross-bank-references) and names both labels.
+- A 2-byte immediate (`LDA #$&label`) is not checked. Make sure the bank that goes with it is a reference too (`#$*label`), not a number.
+
 ### `?INCLUDE` — Block References (Informational)
 
 ```asm
@@ -516,6 +531,13 @@ new_helper_b {
 
 A subsequent override label (any symbol or verb form) resets the target file and cursor to the new match location. Non-override labels continue inserting at whatever cursor position was last established.
 
+**Only choosing the place.** To insert a new named part without changing anything else, use an empty `Label+ { }` (or `Label- { }`) and write the new part below it:
+
+```asm
+btE3_kara.dialogstring_098577+ { }     ; the next part goes after this string
+btE3_kara_destroy { COP [Die] }
+```
+
 ### Size and Rebase Rules
 
 After patch application, the engine recalculates file sizes and rebases block locations:
@@ -813,6 +835,17 @@ JSR $&DmaColumnStrip               ; 2-byte short call (same bank)
 ```
 
 `$@` for cross-bank calls, `$&` for same-bank calls. The `system_init.` prefix is documentation only — the engine looks up `UPLOADCGRAMPALETTE` in the global label table.
+
+**The rebuild fails** when a `JSR`, `JMP`, branch or COP operand refers to another bank with a 2-byte address. The error lists each reference with the bank the target is in and the bank it should be in. What a COP operand may refer to follows from its type in `copdef.json`:
+
+| Type | Target must be in |
+|---|---|
+| `&Code` | the bank of the script |
+| `&String$8` | bank `$08`: the handler has the bank fixed |
+| `&String$*B` | any bank: the handler takes it from the label (`#$*label`). `B` is where the original ROM has it |
+| `&String$$` | the bank of the script, the default data bank, or the bank its file is pinned to |
+
+An operand next to the bank of the same label (`( ^label, &label )`) may be anywhere. For unused code that is not worth fixing, name the label in `"allowCrossBank": ["label"]` in `config.json`.
 
 ---
 

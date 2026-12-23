@@ -2,6 +2,7 @@
 export * from './layout';
 export * from './processor';
 export * from './writer';
+export * from './cross-bank';
 export * from './assembler';
 export * from './assembler-state';
 //export * from './assembler-context';

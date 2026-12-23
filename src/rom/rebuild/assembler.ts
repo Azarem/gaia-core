@@ -48,6 +48,8 @@ export class Assembler {
     return this.partTypes.get(name);
   }
   public reqBank?: number;
+  /** Files named by `?NOBANK` (patches only): they lose their `?BANK`. */
+  public freedFiles = new Set<string>();
   public eof: boolean = false;
   public strDelimRegex: RegExp;
   public conditionFiles: string[];
@@ -192,6 +194,15 @@ export class Assembler {
       case 'BANK':
         this.reqBank = parseInt(value, 16);
         break;
+
+      case 'NOBANK': {
+        if (this.failCondition) break;
+        const name = value.trim().replace(/'/g, '');
+        if (!name) throw new Error(`${this.file.name}: ?NOBANK without a file name`);
+        if (!this.file.type.isPatch) throw new Error(`${this.file.name}: ?NOBANK '${name}' is for patches; leave ?BANK out instead`);
+        this.freedFiles.add(name);
+        break;
+      }
 
       case 'INCLUDE':
         if (value.length > 0) {

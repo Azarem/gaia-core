@@ -55,7 +55,7 @@ Every one of these happened, or follows directly from how core works.
 | `^XXXXXX` given a SNES address | Another place | It is a file offset |
 | `^label+N` in `MVN` | The rebuild fails | Name the part itself |
 | HiROM without `bankMirror` | `^` of an upper half becomes `$80+` | Set it |
-| "Cross bank call detected" ignored | A `JSR` into the wrong bank | Treat it as an error |
+| Rebuild fails with "reference(s) to another bank" | Two files that need one bank were made `movable`, or `copdef.json` lacks the bank of an operand | Pin both, or declare the bank (`&Type$8`, `&Type$*8`) after reading the handler. Use `allowCrossBank` for unused code only |
 
 ## Text, files, header
 

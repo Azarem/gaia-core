@@ -95,7 +95,7 @@ export class TypeParser {
           const bankIx = fixedTypeName.indexOf('$');
           if(bankIx !== -1) {
             if(fixedTypeName[bankIx + 1] === '$') bank = reg?.value['dataBank'];
-            else bank = parseInt(fixedTypeName.substring(bankIx + 1, fixedTypeName.length), 16);
+            else bank = parseInt(fixedTypeName.substring(bankIx + 1).replace('*', ''), 16);
             fixedTypeName = fixedTypeName.substring(0, bankIx);
           }
           return this.parseLocation(this._romDataReader.readUShort(), bank, AddressType.Offset, fixedTypeName, isSoft);

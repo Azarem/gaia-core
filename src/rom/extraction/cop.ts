@@ -60,7 +60,7 @@ export class CopCommandProcessor {
       const bankHintIx = partStr.indexOf('$')
       if(bankHintIx > 0) {
         if(partStr[bankHintIx + 1] === '$') bank = reg.value['dataBank'] ?? this._blockReader._root.config.defaultBank ?? 0x81;
-        else bank = parseInt(partStr.substring(bankHintIx + 1), 16);
+        else bank = parseInt(partStr.substring(bankHintIx + 1).replace('*', ''), 16);
         partStr = partStr.substring(0, bankHintIx);
       }
 

@@ -22,6 +22,10 @@ export class ChunkFile {
   includes?: Set<string>;
   includeLookup?: Record<string, AsmBlock>;
   bank?: number;
+  /** Name of the patch that removed the bank of this file with `?NOBANK`. */
+  freedBy?: string;
+  /** The bank it had before that. */
+  freedBank?: number;
   compressed?: boolean;
   /** Algorithm named by files.json or the file type; undefined = config.compression. */
   compression?: string;

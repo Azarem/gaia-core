@@ -460,7 +460,9 @@ export class AssemblerState {
             }
           }
 
-          this.context.currentBlock!.objList.push(new Op(opCode, 0, operands, size));
+          const copOp = new Op(opCode, 0, operands, size);
+          copOp.copDef = cop;
+          this.context.currentBlock!.objList.push(copOp);
           this.context.currentBlock!.size += size;
           continue;
         }

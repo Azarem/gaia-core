@@ -31,6 +31,7 @@ export class RomProcessor {
 
     const patches : ChunkFile[] = [];
     const asmFiles : ChunkFile[] = [];
+    const freed: { patch: string; name: string }[] = [];
     const defaultCompression = this.writer.root.compression;
     const conditionFiles = allFiles.map(file => file.name);
 
@@ -46,6 +47,7 @@ export class RomProcessor {
       file.parts = blocks;
       file.includes = includes;
       file.bank = reqBank ?? void 0;
+      for (const name of assembler.freedFiles) freed.push({ patch: file.name, name });
 
       if(file.struct) {
         file.includeLookup = {};
@@ -123,6 +125,8 @@ export class RomProcessor {
     // Apply patches to asm blocks
     RomProcessor.applyPatches(asmFiles, patches, masterLookup);
 
+    RomProcessor.freeBanks(asmFiles, freed);
+
     // Calculate ASM sizes
     for (const file of allFiles) ChunkFileUtils.calculateSize(file);
     if (this.writer.root.config.pinnedLayout) RomProcessor.splitRuns(allFiles, asmFiles, this.writer.root.config.memoryMode === MemoryMapMode.Lo);
@@ -144,6 +148,7 @@ export class RomProcessor {
 
     // Write all files
     for (const file of allFiles) await this.writer.writeFile(file, fileLookup);
+    this.writer.crossBank.throwIfAny();
 
     return masterLookup;
   }
@@ -204,6 +209,18 @@ export class RomProcessor {
     if (expanded.length !== unpacked.length - header) return false;
     for (let i = 0; i < expanded.length; i++) if (expanded[i] !== unpacked[header + i]) return false;
     return true;
+  }
+
+  /** `?NOBANK 'file'` in a patch: the layout may put that file in any bank. */
+  public static freeBanks(asmFiles: ChunkFile[], freed: { patch: string; name: string }[]): void {
+    for (const { patch, name } of freed) {
+      const file = asmFiles.find(f => !f.type.isPatch && f.name.toUpperCase() === name.toUpperCase());
+      if (!file) throw new Error(`Patch ${patch}: ?NOBANK names a file that does not exist: '${name}'`);
+      if (file.bank === undefined) continue;
+      file.freedBank = file.bank;
+      file.bank = undefined;
+      file.freedBy = patch;
+    }
   }
 
   public static applyPatches(asmFiles: ChunkFile[], patches: ChunkFile[], masterLookup: Record<string, AsmBlock>): void {

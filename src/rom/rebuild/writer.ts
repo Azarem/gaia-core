@@ -17,6 +17,7 @@ import { RomProcessor as RebuildProcessor } from './processor';
 import { Op } from '../../types/assembly';
 import { CpuMode, MemoryMapMode } from '../../types/addressing';
 import { dataRanges } from '../halves';
+import { CrossBankCheck } from './cross-bank';
 //import { ConditionBlock } from './assembler';
 /**
  * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
@@ -59,9 +60,11 @@ export class RomWriter {
   public outBuffer?: Uint8Array;
   private romSize? : number;
   public readonly root: DbRoot;
+  public readonly crossBank: CrossBankCheck;
 
   constructor(root: DbRoot) {
     this.root = root;
+    this.crossBank = new CrossBankCheck(root);
   }
 
   public async repack(files: ChunkFile[], modules?: string[])
@@ -365,7 +368,7 @@ export class RomWriter {
         }
         
         // Parse assembly parts
-        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base);
+        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank);
       }
     }
 
@@ -383,7 +386,7 @@ export class RomWriter {
    * Parse assembly blocks and write binary data to output buffer
    * Converted from ext/GaiaLib/Rom/Rebuild/RomWriter.cs ParseAssembly method
    */
-  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number): void {
+  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck): void {
     if (!blocks) {
       throw new Error('Assembly has not been parsed');
     }
@@ -399,13 +402,13 @@ export class RomWriter {
       let opos = 0;
 
       // Process each object in the block's object list
-      const processObject = (obj: unknown, parentOp?: Op): void => {
+      const processObject = (obj: unknown, parentOp?: Op, operandIndex = 0): void => {
         let currentObj = obj;
 
         while (true) { // Top: label equivalent
           if (Array.isArray(currentObj)) {
             for (const obj of currentObj) {
-              processObject(obj, parentOp);
+              processObject(obj, parentOp, operandIndex);
             }
             break;
           } else if (currentObj instanceof TableEntry) {
@@ -416,9 +419,7 @@ export class RomWriter {
             outBuffer[position++] = op.code & 0xFF;
             opos += op.size;
 
-            for (const operand of op.operands) {
-              processObject(operand, op);
-            }
+            for (let i = 0; i < op.operands.length; i++) processObject(op.operands[i], op, i);
             break;
           } else if (currentObj instanceof Uint8Array) {
             const arr = currentObj as Uint8Array;
@@ -522,6 +523,10 @@ export class RomWriter {
                 : parentOp?.size === 2 ? AddressType.Unknown : AddressType.Offset;
             }
 
+            if (addrOffset === undefined && (isRelative || type === AddressType.Offset)) {
+              crossBank?.check(block, parentOp, operandIndex, label, target, loc);
+            }
+
             if (isRelative) {
               loc -= block.location + opos;
               if(type === AddressType.WRelative && Math.abs(loc) > 0x7FFF || type === AddressType.Relative && (loc < -0x80 || loc > 0x7F)) {
@@ -555,10 +560,6 @@ export class RomWriter {
 
             switch (type) {
               case AddressType.Offset:
-
-                if ((parentOp?.mnem === 'JSR' || parentOp?.mnem === 'JMP' || parentOp?.mnem === 'COP') && (block.location & 0x3F8000) !== (target?.location & 0x3F8000)) {
-                  console.log(`Cross bank call detected in ${block.label}: '${parentOp?.mnem} ${label}' (${loc.toString(16).toUpperCase()})`);
-                }
 
               case AddressType.WRelative:
                 currentObj = new Word(loc);

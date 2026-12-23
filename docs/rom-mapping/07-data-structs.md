@@ -26,7 +26,8 @@ Every name in `structs.json` and `stringTypes.json` is a type too.
 | Form | Meaning |
 |---|---|
 | `&Type` | 2-byte pointer to `Type` in the same bank |
-| `&Type$1C` | The same, target in bank `$1C` (hex) |
+| `&Type$1C` | The same, target in bank `$1C` (hex), which the code has fixed |
+| `&Type$*1C` | The same, but the code takes the bank from the label (`#$*label`), so the target may move. `1C` is its bank in the original ROM |
 | `&Type$$` | The same, target in the current data bank |
 | `@Type` | 3-byte pointer |
 | `Type[N]` | N items, **hex** |
