@@ -30,6 +30,7 @@ The first key is the group. A block without `parts` is itself one part.
 |---|---|
 | `scene` | Sub-folder of the extracted file |
 | `movable` | `true`: may be placed in any bank. Default `false`: the file gets `?BANK nn` and keeps its bank |
+| `crossPage` | `true`: the code runs on over the end of a page into the next block (an instruction across `$xx:7FFF`/`$8000`, or a fall-through). Without `pinnedLayout` the block keeps its original location |
 | `order` | Sort position |
 | `base` | 2-byte pointers in the block are offsets from another origin, see [08](08-references-and-banks.md#tables-of-offsets) |
 | `postProcess` | Special conversions: `Lookup`, `Label`, `Extract`. Rarely needed |
@@ -48,7 +49,7 @@ The first key is the group. A block without `parts` is itself one part.
 
 Constraints:
 
-- No part and no block may cross a 32 KB page. Split at the page border.
+- No part and no block may cross a 32 KB page, except code that runs on over the page end (an instruction across `$xx:7FFF`/`$8000`, or a routine that falls through): keep that routine in one part and mark its block `crossPage`. Split everything else at the page border.
 - On rebuild the parts of a block are written one after another. A **hole** in a block (a part that moved out) therefore shifts everything after it. Split the block at the hole.
 - `movable` and `?BANK` exist in core. Do not ask for a feature that pins or frees a bank.
 

@@ -55,9 +55,9 @@ export class RomLayout {
   }
 
   public organize(): number {
-    if (this.config.pinnedLayout) return this.organizePinned();
-    const packaged = this.unmatchedFiles.find(x => x.package);
-    if (packaged) throw new Error(`${packaged.name}: a file package needs pinnedLayout`);
+    if (this.config.pinnedLayout) return this.organizePinned(false);
+    // packages and files across a page: placed by organizePinned in its free mode
+    if (this.unmatchedFiles.some(x => x.package || x.crossPage)) return this.organizePinned(true);
     let stripeSfx = false;
     let page: number;
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80 
@@ -180,8 +180,13 @@ export class RomLayout {
    * files.json marks it crossPage. Everything else is packed, page by page, into the space left between
    * the pinned ranges, with the same search as organize().
    * File packages go first. One that has grown takes the space after it: what was there is packed elsewhere.
+   *
+   * `free` (no pinnedLayout, a project with packages or crossPage files): only what has to run over the end of a page keeps
+   * its original location: a `split` file of a package and a crossPage file. Every other file of a package is packed like any
+   * file, into the half of a bank its package uses; the offset tables are written for the places they get
+   * (updateOffsetTables), so the files of a package need not stay together or in order.
    */
-  private organizePinned(): number {
+  private organizePinned(free: boolean): number {
     const PAGE = RomProcessingConstants.PAGE_SIZE;
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80
       : this.config.memoryMode === MemoryMapMode.ExHi ? 0x100
@@ -207,6 +212,19 @@ export class RomLayout {
     const packages = groupPackages(this.unmatchedFiles);
     for (const [name, files] of packages) {
       if (this.config.memoryMode === MemoryMapMode.Lo) throw new Error(`Package ${name}: file packages are for HiROM`);
+      if (free) {
+        for (const f of files) {
+          const ranges = dataRanges(f.originalLocation!, f.size, f.split);
+          if (ranges.length === 1 && (ranges[0][0] >> 15) === ((ranges[0][1] - 1) >> 15)) { f.upper = (f.originalLocation! & PAGE) !== 0; continue; }
+          if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
+            throw new Error(`Package ${name}: no room for ${f.name} at ${f.originalLocation!.toString(16).toUpperCase().padStart(6, '0')}`);
+          }
+          f.location = f.originalLocation!;
+          reserved.push(...ranges);
+          pinned.add(f);
+        }
+        continue;
+      }
       placePackage(name, files);
       for (const f of files) {
         const ranges = dataRanges(f.location, f.size, f.split);
@@ -218,8 +236,13 @@ export class RomLayout {
       }
     }
 
+    if (free) {
+      // it runs on into the next page: a size of its own leaves a gap or an overlap there
+      const changed = this.unmatchedFiles.find(f => f.crossPage && !f.package && f.originalLocation !== undefined && f.originalSize !== f.size);
+      if (changed) throw new Error(`${changed.name} is crossPage and has another size than in the ROM (${changed.size}, was ${changed.originalSize}): it cannot keep its place`);
+    }
     const candidates = this.unmatchedFiles
-      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size)
+      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size && (!free || f.crossPage))
       .sort((a, b) => a.originalLocation! - b.originalLocation!);
     const displaced: string[] = [];
     for (const f of candidates) {
@@ -239,6 +262,7 @@ export class RomLayout {
     const rest = this.unmatchedFiles.filter(f => !pinned.has(f));
     this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...rest);
     console.log(`Pinned layout: ${pinned.size} files at their original location, ${rest.length} to place`);
+    if (free) console.log('  free layout: only files that run over the end of a page keep their place');
     if (packages.size && displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
 
     let page: number;

@@ -369,6 +369,7 @@ export class DbRootUtils {
         if (runs.length > 1) chunkFile.originalRuns = runs;
         chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
         chunkFile.base = sourceBlock.base ?? chunkFile.base;
+        chunkFile.crossPage = sourceBlock.crossPage ?? chunkFile.crossPage;
       }
     } else if (type.isPatch) {
       chunkFile.upper = true;

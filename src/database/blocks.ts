@@ -8,6 +8,11 @@ import { DbTransform } from './transforms';
 export class DbBlock {
   public name: string;
   public movable: boolean;
+  /**
+   * The code runs on over the end of a page into the next block (an instruction across $xx:7FFF/$xx:8000, or a fall-through):
+   * a layout without pinnedLayout keeps this block at its original location. Mark both blocks.
+   */
+  public crossPage?: boolean;
   public group?: string;
   public scene?: string;
   public parts: DbPart[];
@@ -33,6 +38,7 @@ export class DbBlock {
   constructor(data: Partial<DbBlock>) {
     this.name = data.name ?? '';
     this.movable = data.movable ?? false;
+    this.crossPage = data.crossPage ?? undefined;
     this.group = data.group ?? undefined;
     this.scene = data.scene ?? undefined;
     this.parts = (data.parts ?? []).sort((a, b) => {

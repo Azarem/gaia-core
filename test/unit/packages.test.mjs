@@ -104,9 +104,33 @@ test('a file that is not split goes to the next bank as a whole', async () => {
   assert.deepEqual(read(out, 2), [0x58000, Array(8).fill(0xC1)]);
 });
 
+test('without pinnedLayout each file of a package is placed on its own, and the table follows it', async () => {
+  const { rom, entries } = sample();
+  const files = entries.map((e) => load(e, rom));
+  const free = { ...root, config: { ...config, pinnedLayout: false } };
+  const pages = new RomLayout(files, free).organize();
+  updateOffsetTables(groupPackages(files));
+  const writer = new RomWriter(free);
+  writer.allocate(pages);
+  for (const f of files) await writer.writeFile(f, {});
+  const out = writer.outBuffer;
+  const [table, a, b, c] = files;
+  // only b runs over the end of a page: it keeps its place; the others go anywhere in the upper half of a bank
+  assert.equal(b.location, 0x4FFE4);
+  for (const f of [table, a, c]) assert.ok(f.location & 0x8000, `${f.name} at ${f.location.toString(16)}`);
+  // follow each entry from the table's place, as the loader does (offsets count the upper halves; they may be negative)
+  const half = (x) => (x >> 16) * 0x8000 + (x & 0x7FFF), address = (h) => ((h >> 15) << 16) | 0x8000 | (h & 0x7FFF);
+  for (const [i, f] of [a, b, c].entries()) {
+    const at = table.location + 2 + i * 8;
+    const offset = new DataView(out.buffer, out.byteOffset).getInt32(at, false);
+    const start = address(half(table.location) + offset);
+    assert.equal(start, f.location, f.name);
+    assert.deepEqual(dataRanges(start, f.size, f.split).flatMap(([x, y]) => [...out.subarray(x, y)]), [...f.rawData], f.name);
+  }
+});
+
 test('errors', async () => {
   const { rom, entries } = sample();
-  assert.throws(() => new RomLayout(entries.map((e) => load(e, rom)), { ...root, config: { ...config, pinnedLayout: false } }).organize(), /needs pinnedLayout/);
   assert.throws(() => new DbFile({ name: 'x', type: 'Bin', start: 0, end: 4, offsetTable: { count: 1, stride: 4 } }), /needs a package/);
   await assert.rejects(build(entries.filter((e) => e.name !== 'c').map((e) => load(e, rom))), /entry 2 points at no file/);
 });
