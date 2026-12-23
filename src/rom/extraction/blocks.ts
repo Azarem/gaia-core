@@ -78,6 +78,10 @@ export class BlockReader {
   // ChunkFile Processing State
   public _currentChunk: ChunkFile | null = null;
   public _currentAsmBlock: AsmBlock | null = null;
+  /** Where the routine that trackDirect follows starts: a branch back before it is no loop */
+  private _directStart = 0;
+  /** The registers each instruction of the routine was read with: a branch back (a loop) keeps what its turns leave the same */
+  private _directSeen = new Map<number, DirectRegs>();
   /** Jump targets made labels inside their routine (AddressingModeHandler.markInsideJump); re-read if they turn out to be routines */
   public _insideJumps = new Set<number>();
   public _enrichedChunks: ChunkFile[] = [];
@@ -734,6 +738,8 @@ export class BlockReader {
     this._regs = { XD: 0, YD: 0 };
     this._directPending = new Map();
     this._directFlowEnds = false;
+    this._directStart = this._romDataReader.position;
+    this._directSeen = new Map();
   }
 
   /** The state that `trackDirect` follows, copied (for a branch target). */
@@ -760,9 +766,8 @@ export class BlockReader {
         this._directStack = [];
         this._regs = { M: this._regs.M, XW: this._regs.XW, XD: 0, YD: 0 };
       }
-      return;
-    }
-    if (pending) this.mergeDirect(pending);
+    } else if (pending) this.mergeDirect(pending);
+    this._directSeen.set(position, { ...this._regs });
   }
 
   private mergeDirect(other: DirectState): void {
@@ -832,18 +837,19 @@ export class BlockReader {
     };
     const pullEntry = (size: number | undefined) => {
       const top = this._directStack.pop();
-      if (!top || top.size === undefined || size === undefined) return top && top.size === size ? top : undefined;
+      // a width not known on one side (no REP/SEP or immediate load yet) still pulls the entry; its value only with the same width
+      if (!top || top.size === undefined || size === undefined) return top;
       if (top.size === size) return top;
       this._directStack = [];  // the pushes and pulls no longer line up
       return undefined;
     };
     const pull = (size: number | undefined): number | undefined => {
       const top = pullEntry(size);
-      return top && top.size !== undefined ? top.value : undefined;
+      return top && top.size !== undefined && top.size === size ? top.value : undefined;
     };
     const pullIndex = (reg: 'X' | 'Y') => {
       const top = pullEntry(r.XW);
-      r[reg] = top && top.size !== undefined ? top.value : undefined;
+      r[reg] = top && top.size !== undefined && top.size === r.XW ? top.value : undefined;
       r[reg === 'X' ? 'XD' : 'YD'] = top ? top.slot : undefined;
     };
     const target = operands[0] instanceof LocationWrapper ? operands[0].location : undefined;
@@ -893,7 +899,9 @@ export class BlockReader {
       case 'JSR': case 'JSL':
         // the routine called may change A and the values in X and Y; it keeps X and Y at the slot they point at (the slot
         // of an object stays in X across its calls), and the stack is balanced when it returns
-        r.A = r.X = r.Y = undefined; break;
+        // a register whose slot is not known is taken as the base of one, as a load of an unknown value is (a routine
+        // such as ObjectSpawn gives back a slot in Y)
+        r.A = r.X = r.Y = undefined; r.XD ??= 0; r.YD ??= 0; break;
       case 'BCC': case 'BCS': case 'BEQ': case 'BNE': case 'BMI': case 'BPL': case 'BVC': case 'BVS':
       case 'BRA': case 'BRL': case 'JMP':
         if (target !== undefined && target >= here) {
@@ -901,9 +909,13 @@ export class BlockReader {
           const pending = this._directPending.get(target);
           if (pending) { const save = this.directState(); this.mergeDirect(pending); this._directPending.set(target, this.directState()); this._direct = save.direct; this._regs = save.regs; this._directStack = save.stack; }
           else this._directPending.set(target, this.directState());
-        } else if (target !== undefined) {
-          // back: a loop, whose turns change the registers
-          r.A = r.X = r.Y = r.XD = r.YD = undefined;
+        } else if (target !== undefined && target >= this._directStart) {
+          // back inside the routine: a loop; a register its turns change is not known after it (a branch to code before
+          // the routine leaves it)
+          const seen = this._directSeen.get(target);
+          const rr = r as Record<string, number | undefined>;
+          if (seen) { const o = seen as Record<string, number | undefined>; for (const k of ['A', 'X', 'Y', 'XD', 'YD']) if (rr[k] !== o[k]) rr[k] = undefined; }
+          else r.A = r.X = r.Y = r.XD = r.YD = undefined;
         }
         if (mnem === 'BRA' || mnem === 'BRL' || mnem === 'JMP') this._directFlowEnds = true;
         break;

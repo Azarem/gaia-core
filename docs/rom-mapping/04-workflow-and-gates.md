@@ -58,7 +58,7 @@ Run `npm test` as well at the end of a phase, and after any change of types, str
 2. Rebuild `extracted/` **alone**, without `baserom/` patches and modules, to a file of its own (`rebuilt/pinned-test.smc`).
 3. Compare its SHA-1 with that of the original ROM. Print both, and exit with 1 when they differ.
 
-A second region gets its own test. If the test fails, these are the usual causes:
+A second region gets its own test, `npm run test-jp`. Where `extracted/` does not have the original packed files (Illusion of Gaia, Robotrek), the test extracts the ROM to a folder of its own first. If the test fails, these are the usual causes:
 
 | Cause | Remedy |
 |---|---|
@@ -71,16 +71,16 @@ A new project passes from its all-`Binary` baseline on, so add the test there an
 
 State on 2026-12-22 with core 1.0.13, measured with the steps above:
 
-| ROM | Byte-exact | `npm test` |
+| ROM | Byte-exact | Command |
 |---|---|---|
-| Soul Blazer US | Yes | Yes |
-| Brain Lord US, JP | Yes | To add |
-| Romancing SaGa JP | Yes | To add |
-| Terranigma EU, JP | Yes | To add |
-| Illusion of Gaia US | No. With original packed data, `palette_bundles` finds no room | Tests of the tools only |
-| Robotrek US | No. With original packed data, 39 % of the bytes differ and the ROM is too large | Script calls `vitest`, which is not installed |
+| Soul Blazer US | Yes | `npm test` |
+| Brain Lord US, JP | Yes | `npm test`, `npm run test-jp` |
+| Romancing SaGa JP | Yes | `npm test` |
+| Terranigma EU, JP | Yes | `npm test`, `npm run test-jp` |
+| Illusion of Gaia US | No. With original packed data, `palette_bundles` finds no room | `npm run test:rom`; `npm test` runs the tests of the tools |
+| Robotrek US | No. With original packed data, 39 % of the bytes differ and the ROM is too large | `npm test` |
 
-Illusion of Gaia JP does not extract, Robotrek JP stops on a duplicate label, and Soul Blazer JP was not run: its ROM is not set up.
+The JP tests of both stop with an error: Illusion of Gaia (`test:rom-jp`) does not extract, and Robotrek (`test-jp`) has a duplicate label. Soul Blazer JP has no test: its ROM is not set up.
 
 ## Baseline gate
 
