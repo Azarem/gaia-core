@@ -27,6 +27,12 @@ export class ChunkFile {
   compression?: string;
   upper?: boolean;
   rawData?: Uint8Array | null;
+  /**
+   * The file as the ROM stores it, packed, header included (config.keepPacked). Extraction writes it next to the
+   * unpacked file as `<name>.<ext>.packed`; the rebuild writes it back instead of packing again while the unpacked
+   * data is still what it expands to.
+   */
+  packedData?: Uint8Array;
   textData?: string;
   transforms?: { key: string; value: string }[];
   postProcess?: string;
@@ -89,6 +95,7 @@ export class ChunkFile {
     }
     let header: Uint8Array | null = null;
     const fileType = this.type;
+    const packedStart = start;
 
     if(this.struct && !this.compressed) {
       const newPart = new AsmBlock(this, this.location, this.size, this.name, this.struct);
@@ -104,6 +111,7 @@ export class ChunkFile {
     let fileData: Uint8Array;
     const provider = this.compressed === true ? resolveCompression(this.compression, compression) : undefined;
     if (provider) {
+      this.packedData = rom.slice(packedStart, packedStart + this.size);
       const expanded = provider.expand(rom, start, length);
       fileData = combineHeader(expanded, 0, expanded.length, header, fileType.type as BinType);
     } else {

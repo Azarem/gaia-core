@@ -122,3 +122,22 @@ test('indexed absolute and long operands below $100 are fields of the slot', asy
   assert.equal(long.label, 'FL_obj_z');
   assert.equal(r._currentChunk.mnemonics.FL_obj_z, '7E0060');
 });
+
+test('PLD takes a constant pushed from X or Y', () => {
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['PHX', 'Stack'], ['PLD', 'Stack']]), 0x1800);
+  assert.equal(run(reader({ direct: 0 }), [['LDY', 'Immediate', [new Word(0x1700)]], ['PHY', 'Stack'], ['PLD', 'Stack']]), 0x1700);
+  // a transfer keeps the constant
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1f00)]], ['TXA', 'Implied'], ['TCD', 'Implied']]), 0x1f00);
+  // the old D comes back after the routine's own PHD ... PLD
+  assert.equal(run(reader({ direct: 0x1200 }), [['PHD', 'Stack'], ['LDX', 'Immediate', [new Word(0x1700)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['PLD', 'Stack']]), 0x1200);
+});
+
+test('a one-byte push or a changed register is not taken for D', () => {
+  // 8-bit X pushes one byte
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Byte(0x18)]], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
+  assert.equal(run(reader({ direct: 0 }), [['PHB', 'Stack'], ['PLD', 'Stack']]), undefined);
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['INX', 'Implied'], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['JSL', 'AbsoluteLong'], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
+  // pushes in between are pulled first
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['PHX', 'Stack'], ['PHB', 'Stack'], ['PLB', 'Stack'], ['PLD', 'Stack']]), 0x1800);
+});

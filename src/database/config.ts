@@ -16,6 +16,12 @@ export interface DbConfig {
   //accentMap: string[];
   compression: string;
   uncompress: boolean;
+  /**
+   * Opt-in: extraction also writes every packed file as the ROM stores it (`<name>.<ext>.packed`), and the rebuild
+   * writes those bytes back unchanged while the unpacked file still expands from them, instead of packing it again.
+   * Gives the original bytes for unchanged assets when the packer does not reproduce the original one.
+   */
+  keepPacked?: boolean;
   //asmFormats: Record<AddressingMode, string>;
   entryPoints: DbEntryPoint[];
   memoryMode: MemoryMapMode;

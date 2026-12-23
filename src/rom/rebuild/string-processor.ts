@@ -95,7 +95,8 @@ export class StringProcessor {
   public static applyDictionaries(str: string, stringType: DbStringType): string {
     const entries = stringType.dictionaryLookup;
     const command = (id: number) => `[${id.toString(16).toUpperCase()}]`;
-    const fits = (at: number, text: string) => !this.insideCommand(str, at) && !this.insideCommand(str, at + text.length);
+    const wordStart = (at: number) => !stringType.dictionaryWordStart || at === 0 || !/[A-Za-z]/.test(str[at - 1]);
+    const fits = (at: number, text: string) => wordStart(at) && !this.insideCommand(str, at) && !this.insideCommand(str, at + text.length);
 
     if (stringType.dictionaryOrder === 'leftToRight') {
       let out = '';

@@ -533,15 +533,10 @@ export class RomWriter {
             if (offset !== null) {
               loc += offset;
             } else if (useMarker && target instanceof AsmBlock) {
-              let markerOffset = 0;
-              for (const part of target.objList) {
-                if (RomWriter.isStringMarker(part)) {
-                  loc += markerOffset;
-                  break;
-                } else {
-                  markerOffset += RomProcessingConstants.getSize(part);
-                }
-              }
+              // The marker keeps the size of its block where it was written. Summing the objects before it would count
+              // an operand held as text (the `03C8` of a string command's Offset) by its characters, not its 2 bytes.
+              const marker = target.objList.find(part => RomWriter.isStringMarker(part)) as StringMarker | undefined;
+              if (marker) loc += marker.offset;
             }
 
             if(addrOffset !== undefined) {

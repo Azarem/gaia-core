@@ -36,6 +36,8 @@
 
 Do not write `false` for ordinary raw data: it would lose two bytes. Remove the property instead, or use a raw file type.
 
+`"keepPacked": true` keeps the original packed bytes. Extraction writes each packed file a second time, as the ROM stores it, next to the unpacked one: `<name>.<ext>.packed`. On rebuild, a file whose unpacked data still expands from its `.packed` file gets those bytes back unchanged; a file you edited is packed again. Use it while the packer does not reproduce the original one, so that unchanged assets keep their bytes and their place under `pinnedLayout`. Both files are ROM data: list both in `.gitignore`.
+
 `"uncompress": true` in `config.json` stores the packed files that way on rebuild. The ROM needs more space, and editing is faster. `WordRLE` and `PlaneRLE` are always packed again, because their games can read nothing else.
 
 ## A new algorithm

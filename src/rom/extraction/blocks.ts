@@ -20,6 +20,7 @@ import {
   DirectByte,
   FieldAddress,
   Word,
+  Byte,
 } from '../../types';
 import type { StringWrapper } from '../../types';
 import type { DbRoot } from '../../database';
@@ -59,10 +60,10 @@ export class BlockReader {
   public _partEnd: number = 0;
   /** D register in the routine being read; undefined: not known, or direct page names are off for the part */
   public _direct?: number;
-  private _directStack: (number | undefined)[] = [];
-  /** Constant that the previous instruction left in A (`LDA #imm`, 16-bit) or pushed (`PEA`, `PHA` after it) */
-  private _directPrevA?: number;
-  private _directPrevPush?: number;
+  /** What the routine pushed: the value when known, and its size in bytes (undefined: not known) */
+  private _directStack: { value?: number; size?: number }[] = [];
+  /** Constants known in A, X and Y, and the width in bytes of A (M) and of X/Y (XW) */
+  private _regs: { A?: number; X?: number; Y?: number; M?: number; XW?: number } = {};
   
   // ChunkFile Processing State
   public _currentChunk: ChunkFile | null = null;
@@ -715,42 +716,88 @@ export class BlockReader {
 
   /**
    * Starts a routine: D is the value set for the part (config.directPage, or `direct` of the block or part).
+   * A, X and Y are not known, and the stack is empty.
    */
   public resetDirect(): void {
     this._direct = this._currentAsmBlock?.direct;
     this._directStack = [];
-    this._directPrevA = undefined;
-    this._directPrevPush = undefined;
+    this._regs = {};
   }
 
   /**
-   * Follows D through one instruction: `TCD` after `LDA #imm`, `PLD` after `PEA #imm` (or `LDA #imm`, `PHA`),
-   * `PHD`/`PLD` pairs. Any other way of setting D makes it unknown. Only for parts with direct page names.
+   * Follows D through one instruction. A, X and Y keep the 16-bit constants loaded into them (`LDA/LDX/LDY #imm`,
+   * the transfers between them, `TDC`), and the stack keeps what is pushed (`PHA`, `PHX`, `PHY`, `PEA`, `PHD`, and the
+   * one-byte `PHB`, `PHK`, `PHP`), so `TCD` and `PLD` give D its new value: `LDX #imm`, `PHX`, `PLD` as well as
+   * `LDA #imm`, `TCD` or `PHD` ... `PLD`. The width of a push comes from `REP`/`SEP` or from the last immediate load.
+   * Anything else that writes a register makes it unknown; a pull that does not match the push makes D unknown.
+   * Only for parts with direct page names.
    */
   public trackDirect(mnem: string, mode: string, operands: unknown[]): void {
     if (this._currentAsmBlock?.direct === undefined) return;
-    const prevA = this._directPrevA, prevPush = this._directPrevPush;
-    this._directPrevA = undefined;
-    this._directPrevPush = undefined;
+    const r = this._regs;
+    const imm = mode === 'Immediate' ? operands[0] : undefined;
+    const load = (reg: 'A' | 'X' | 'Y', width: 'M' | 'XW') => {
+      if (imm instanceof Word) { r[reg] = imm.value; r[width] = 2; }
+      else if (imm instanceof Byte) {
+        r[width] = 1;
+        // an 8-bit load replaces only the low byte; the high byte of A stays (B), X and Y have none
+        r[reg] = reg === 'A' && r.A !== undefined ? (r.A & 0xff00) | imm.value : reg === 'A' ? undefined : imm.value;
+      } else r[reg] = undefined;
+    };
+    const push = (value: number | undefined, size: number | undefined) => this._directStack.push({ value, size });
+    const pushReg = (reg: 'A' | 'X' | 'Y', width: 'M' | 'XW') => {
+      const size = r[width], value = r[reg];
+      push(value === undefined ? undefined : size === 1 ? value & 0xff : value, size);
+    };
+    const pull = (size: number | undefined): number | undefined => {
+      const top = this._directStack.pop();
+      if (!top || top.size === undefined || size === undefined) return undefined;
+      if (top.size === size) return top.value;
+      this._directStack = [];  // the pushes and pulls no longer line up
+      return undefined;
+    };
     switch (mnem) {
-      case 'LDA':
-        if (mode === 'Immediate' && operands[0] instanceof Word) this._directPrevA = operands[0].value;
+      case 'LDA': load('A', 'M'); break;
+      case 'LDX': load('X', 'XW'); break;
+      case 'LDY': load('Y', 'XW'); break;
+      case 'TAX': r.X = r.A; break;
+      case 'TAY': r.Y = r.A; break;
+      case 'TXA': r.A = r.X; break;
+      case 'TYA': r.A = r.Y; break;
+      case 'TXY': r.Y = r.X; break;
+      case 'TYX': r.X = r.Y; break;
+      case 'TDC': r.A = this._direct; break;
+      case 'TCD': this._direct = r.A; break;
+      case 'REP': case 'SEP':
+        if (imm instanceof Byte || imm instanceof Word) {
+          const size = mnem === 'REP' ? 2 : 1;
+          if (imm.value & 0x20) r.M = size;
+          if (imm.value & 0x10) r.XW = size;
+        }
         break;
-      case 'PHA':
-        this._directPrevPush = prevA;
+      case 'PHA': pushReg('A', 'M'); break;
+      case 'PHX': pushReg('X', 'XW'); break;
+      case 'PHY': pushReg('Y', 'XW'); break;
+      case 'PEA': push(operands[0] instanceof Address ? operands[0].offset : undefined, 2); break;
+      case 'PEI': case 'PER': push(undefined, 2); break;
+      case 'PHD': push(this._direct, 2); break;
+      case 'PHB': case 'PHK': case 'PHP': push(undefined, 1); break;
+      case 'PLD': this._direct = pull(2); break;
+      case 'PLA': r.A = pull(r.M); break;
+      case 'PLX': r.X = pull(r.XW); break;
+      case 'PLY': r.Y = pull(r.XW); break;
+      case 'PLB': case 'PLP': pull(1); break;
+      case 'INX': case 'DEX': case 'TSX': r.X = undefined; break;
+      case 'INY': case 'DEY': r.Y = undefined; break;
+      case 'ADC': case 'SBC': case 'AND': case 'ORA': case 'EOR': case 'XBA': case 'TSC':
+        r.A = undefined; break;
+      case 'ASL': case 'LSR': case 'ROL': case 'ROR': case 'INC': case 'DEC':
+        if (mode === 'Accumulator') r.A = undefined;
         break;
-      case 'PEA':
-        if (operands[0] instanceof Address) this._directPrevPush = operands[0].offset;
-        break;
-      case 'TCD':
-        this._direct = prevA;
-        break;
-      case 'PHD':
-        this._directStack.push(this._direct);
-        break;
-      case 'PLD':
-        this._direct = prevPush !== undefined ? prevPush : this._directStack.length ? this._directStack.pop() : undefined;
-        break;
+      case 'MVN': case 'MVP': r.A = r.X = r.Y = undefined; break;
+      case 'JSR': case 'JSL':
+        // the routine called may change any register; the stack is balanced when it returns
+        r.A = r.X = r.Y = undefined; break;
     }
   }
 

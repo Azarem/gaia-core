@@ -173,6 +173,11 @@ export class DbStringType {
    * in the string, then the next. `leftToRight`: from the start of the string, the longest entry that fits at each place.
    */
   public dictionaryOrder: 'longest' | 'leftToRight';
+  /**
+   * When true, an entry is used only at the start of a word: at the start of the string, or after a character that is
+   * not a letter (a space, punctuation, a digit or a command). Quintet's text packer works that way.
+   */
+  public dictionaryWordStart: boolean;
   public modifiers?: Record<number, Record<string, string>>;
 
   constructor(data: Partial<DbStringType>) {
@@ -204,6 +209,7 @@ export class DbStringType {
       .sort((a, b) => b.text.length - a.text.length);
     this.dictionaryOrder = data.dictionaryOrder ?? 'longest';
     if(this.dictionaryOrder !== 'longest' && this.dictionaryOrder !== 'leftToRight') throw new Error(`Unknown dictionaryOrder ${this.dictionaryOrder}`);
+    this.dictionaryWordStart = data.dictionaryWordStart ?? false;
     this.modifiers = data.modifiers;
   }
 

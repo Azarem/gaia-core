@@ -8,6 +8,7 @@ import { DbRoot } from '../../database';
 import { resolveCompression } from '../../compression';
 import { AsmBlock } from '../../types/assembly';
 import type { TypedNumber } from '../../types/operands';
+import type { ICompressionProvider } from '../../types/compression';
 
 /**
  * ROM rebuild processor
@@ -58,6 +59,10 @@ export class RomProcessor {
       if(compression) {
         if(this.writer.root.config.uncompress && !compression.alwaysPacked){
           file.compressed = false;
+        } else if (this.writer.root.config.keepPacked && file.packedData && RomProcessor.packedMatches(file.packedData, file.rawData!, file.type.header ?? 0, compression)) {
+          // unchanged since extraction: the original bytes, not those of our packer
+          file.rawData = file.packedData;
+          file.size = file.packedData.length;
         } else {
           let newData = compression.compact(file.rawData!, file.type.header);
           if(file.type.header) newData = new Uint8Array([...file.rawData!.slice(0, file.type.header), ...newData]);
@@ -136,6 +141,22 @@ export class RomProcessor {
     for (const file of allFiles) await this.writer.writeFile(file, fileLookup);
 
     return masterLookup;
+  }
+
+  /** Whether the packed file (header, then packed data) still expands to the unpacked data, header included */
+  public static packedMatches(packed: Uint8Array, unpacked: Uint8Array, header: number, compression: ICompressionProvider): boolean {
+    if (header < 0) header = 0;
+    if (packed.length < header || unpacked.length < header) return false;
+    for (let i = 0; i < header; i++) if (packed[i] !== unpacked[i]) return false;
+    let expanded: Uint8Array;
+    try {
+      expanded = compression.expand(packed, header, packed.length - header);
+    } catch {
+      return false;
+    }
+    if (expanded.length !== unpacked.length - header) return false;
+    for (let i = 0; i < expanded.length; i++) if (expanded[i] !== unpacked[header + i]) return false;
+    return true;
   }
 
   public static applyPatches(asmFiles: ChunkFile[], patches: ChunkFile[], masterLookup: Record<string, AsmBlock>): void {

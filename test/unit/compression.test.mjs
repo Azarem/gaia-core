@@ -2,7 +2,7 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChunkFile, DbFile, DbFileType, QuintetLZ, WordRLE, PlaneRLE, resolveCompression } from '../../dist/index.mjs';
+import { ChunkFile, DbFile, DbFileType, QuintetLZ, WordRLE, PlaneRLE, resolveCompression, RomProcessor } from '../../dist/index.mjs';
 
 const words = (...w) => new Uint8Array(w.flatMap((x) => [x & 0xFF, x >> 8]));
 
@@ -71,4 +71,15 @@ test('PlaneRLE takes nibble runs of 4 or more and refuses what it cannot store',
   assert.throws(() => codec.compact(map), /bit 1 or 5/);
   assert.throws(() => codec.compact(new Uint8Array(10)), /1152 bytes/);
   assert.throws(() => codec.expand(new Uint8Array([0xFF])), /ends early/);
+});
+
+test('keepPacked: packed bytes are reused only while they expand to the unpacked data', () => {
+  const lz = new QuintetLZ();
+  const data = new Uint8Array([0x12, 0x34, ...Array.from({ length: 64 }, (_, i) => i & 7)]);
+  const packed = new Uint8Array([0x12, 0x34, ...lz.compact(data, 2)]);
+  assert.equal(RomProcessor.packedMatches(packed, data, 2, lz), true);
+  const edited = data.slice(); edited[10] ^= 1;
+  assert.equal(RomProcessor.packedMatches(packed, edited, 2, lz), false);
+  const header = data.slice(); header[0] ^= 1;
+  assert.equal(RomProcessor.packedMatches(packed, header, 2, lz), false);
 });

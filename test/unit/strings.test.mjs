@@ -33,3 +33,13 @@ for (const order of ['longest', 'leftToRight']) {
 test('an unknown order is refused', () => {
   assert.throws(() => type(['a'], 'shortest'), /dictionaryOrder/);
 });
+
+test('dictionaryWordStart uses an entry only at the start of a word', () => {
+  const t = new DbStringType({
+    name: 'String', delimiter: '`', layers: [{ map: [] }], dictionaryWordStart: true,
+    dictionaries: { words: { name: 'words', base: 0xC9, entries: ['the '] } },
+  });
+  assert.equal(StringProcessor.applyDictionaries('the other the', t), '[C9]other the');
+  assert.equal(StringProcessor.applyDictionaries('bathe the ', t), 'bathe [C9]');
+  assert.equal(StringProcessor.applyDictionaries('[82]the ', t), '[82][C9]');
+});

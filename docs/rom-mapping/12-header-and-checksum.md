@@ -18,7 +18,7 @@ Core writes the cartridge header itself, from `config.json`. Never map it as a p
 | `bankMirror` | `"00"`, `"40"`, `"80"` or `"C0"`, see [08](08-references-and-banks.md#bank-mirrors) |
 | `pinnedLayout` | Keep places, see [10](10-files-graphics-audio.md#layout-on-rebuild) |
 | `directPage` | D of the game's code, turns on direct page names, see [06](06-code.md#direct-page-names) |
-| `compression`, `uncompress` | See [11](11-compression.md) |
+| `compression`, `uncompress`, `keepPacked` | See [11](11-compression.md) |
 | `sfxLocation`, `sfxCount`, `sfxType`, `sfxPack` | Quintet sound list. `sfxPack` is the order for the rebuild, default `sfxType` |
 | `oddLocationBase`, `oddLocationSpan` | For `OddLocation` pointers (Robotrek) |
 | `entryPoints` | Extra start points for code |

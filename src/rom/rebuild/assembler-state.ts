@@ -344,7 +344,9 @@ export class AssemblerState {
           // Process object tags
           if (operand && operand.startsWith('<')) {
             this.context.lineBuffer = operand.substring(1).replace(/^[, \t]+/, '');
-            const state = new AssemblerState(this.context, mnemonic, '<', this.openTag === '[' && this.currentType == null);
+            // Only a struct written straight into an untyped array sets the delimiter that closes that array: a typed array
+            // nested in it (asset_list's [asset<>]) closes with its own struct's delimiter and must not overwrite it
+            const state = new AssemblerState(this.context, mnemonic, '<', this.openTag === '[' && !this.dbStruct && this.currentType == null);
             state.processText();
             mnemonic = null;
             continue;

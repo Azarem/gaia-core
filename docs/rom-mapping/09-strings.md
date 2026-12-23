@@ -27,7 +27,7 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `greedyTerminator` | The extraction also takes directly following **repeats** of the end byte. The rebuild writes only one, so repeated end bytes change the size |
 | `layers` | Byte → character maps, at least one |
 | `commands` | Control codes |
-| `dictionaries`, `dictionaryOrder` | Word compression |
+| `dictionaries`, `dictionaryOrder`, `dictionaryWordStart` | Word compression |
 | `modifiers` | Bytes that change the character before them (accents, dakuten) |
 
 ## Layers
@@ -103,7 +103,7 @@ A command whose operands would run into the next string or past the part is writ
 
 On rebuild every entry found in a text is replaced by its code. Two things must match the original for the bytes to be equal:
 
-1. **Order.** `dictionaryOrder: "longest"` (default) takes the longest entry anywhere in the string first. `"leftToRight"` goes through the text and takes the longest entry that fits at each place. With `ab` and `bcd`, `abcd` becomes `a`+`bcd` or `ab`+`cd`. If strings come back with another size, try the other.
+1. **Order.** `dictionaryOrder: "longest"` (default) takes the longest entry anywhere in the string first. `"leftToRight"` goes through the text and takes the longest entry that fits at each place. With `ab` and `bcd`, `abcd` becomes `a`+`bcd` or `ab`+`cd`. If strings come back with another size, try the other. `dictionaryWordStart: true` uses an entry only at the start of a word (start of string, or after anything that is not a letter), as Quintet's packer does in Soul Blazer.
 2. **Raw strings.** The dictionary's own words in the ROM must not be compressed with themselves. Type them raw with `!`: the pointer table is `&DialogString!`, its strings print as `` `Attack `! ``.
 
 **Kanji** that take a prefix byte and an index are a dictionary with `command`, not a new feature (RS1: command 63, name `K`; Robotrek JP: three, commands 128–130). If a string stores a kanji in a form the dictionary would not choose, make it raw. There is no prefix-byte option in layers.

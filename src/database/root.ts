@@ -338,8 +338,13 @@ export class DbRootUtils {
   public static async applyFolder(root: DbRoot, folderPath: string, sourceFiles: ChunkFile[] = [], group?: string) : Promise<ChunkFile[]> {
     const chunkFiles = sourceFiles;
     const folderEntries = await listDirectory(folderPath, { recursive: true });
+    const packedEntries: typeof folderEntries = [];
     for(const entry of folderEntries) {
       if(!entry.isFile || !entry.extension) continue; //await this.applyFolder(root, entry.path, chunkFiles);
+      if (entry.extension.endsWith('.packed')) {
+        if (root.config.keepPacked) packedEntries.push(entry);
+        continue;
+      }
     
       const type = root.fileExtLookup[entry.extension];
       if(!type) continue;
@@ -390,6 +395,12 @@ export class DbRootUtils {
         chunkFiles.push(chunkFile);
       }
     }
+    // config.keepPacked: the packed form of a file, as extraction wrote it next to the unpacked one
+    for (const entry of packedEntries) {
+      const type = root.fileExtLookup[entry.extension!.slice(0, -'.packed'.length)];
+      const chunkFile = type && chunkFiles.find(x => x.name === entry.name && x.type.type === type.type);
+      if (chunkFile?.compressed) chunkFile.packedData = await readFileAsBinary(entry.path);
+    }
     return chunkFiles;
   }
 
@@ -409,6 +420,9 @@ export class DbRootUtils {
       } else {
         if (!block.rawData) continue;
         await saveFileAsBinary(filePath, block.rawData);
+      }
+      if (root.config.keepPacked && !root.config.uncompress && block.packedData) {
+        await saveFileAsBinary(`${filePath}.packed`, block.packedData);
       }
     }
 
