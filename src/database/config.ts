@@ -19,6 +19,7 @@ export interface DbConfig {
   /**
    * Opt-in: extraction also writes every packed file as the ROM stores it (`<name>.<ext>.packed`), and the rebuild
    * writes those bytes back unchanged while the unpacked file still expands from them, instead of packing it again.
+   * With `uncompress` the rebuild leaves the packed files alone; they are there for the byte-exact test.
    * Gives the original bytes for unchanged assets when the packer does not reproduce the original one.
    */
   keepPacked?: boolean;
@@ -29,7 +30,9 @@ export interface DbConfig {
   chipset: number;
   ramSize: number;
   defaultBank?: number;
+  /** @deprecated Reads `OddLocation` pointers where the module has no `oddLocation` */
   oddLocationBase?: number;
+  /** @deprecated See `oddLocationBase` */
   oddLocationSpan?: number;
   emitLineTracking?: boolean;
   /** Opt-in: every file and block whose rebuilt size equals its original size stays at its original location; the others are packed into the space left. */

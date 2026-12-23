@@ -52,13 +52,23 @@ Run `npm test` as well at the end of a phase, and after any change of types, str
 
 ## Byte-exact test
 
-**Every ROM has a test mode that rebuilds it byte for byte.** It exists for automated tests: it shows that the database describes the ROM completely and that a core change broke nothing. It is separate from the normal rebuild, which may place things freely and applies patches. The model is `testPinned` in `gaia-blazer-baserom/src/index.ts`, run with `npm test`:
+**Every ROM has a test mode that rebuilds it byte for byte.** It exists for automated tests: it shows that the database describes the ROM completely and that a core change broke nothing. It is separate from the normal rebuild, which may place things freely and applies patches. Core has it as `testByteExact` (1.0.14 or later); `testPinned` in the `src/index.ts` of each repository calls it, and `npm test` runs that:
+
+```ts
+const { passed } = await testByteExact(db, { romPath: process.env.ROM_PATH, extractedPath: './extracted' });
+```
+
+It does this:
 
 1. Load the database and set `pinnedLayout = true` in memory. `config.json` keeps the value the normal rebuild needs.
-2. Rebuild `extracted/` **alone**, without `baserom/` patches and modules, to a file of its own (`rebuilt/pinned-test.smc`).
+2. Rebuild `extracted/` **alone** (with exact asm where `mapping` is set, see below), without `baserom/` patches and modules, to a file of its own (`rebuilt/pinned-test.smc`).
 3. Compare its SHA-1 with that of the original ROM. Print both, and exit with 1 when they differ.
 
-A second region gets its own test, `npm run test-jp`. Where `extracted/` does not have the original packed files (Illusion of Gaia, Robotrek), the test extracts the ROM to a folder of its own first. If the test fails, these are the usual causes:
+A second region gets its own test, `npm run test-jp`. Extraction writes the packed files (`.packed`) and the filler (`.fill`) next to the unpacked ones, and the test rebuilds from the packed ones: set `keepPacked: true`. The files are ignored by git. If an older extract lacks them, the test says so and names the command to run.
+
+**Do not make `extracted/` worse to pass the test.** What makes the asm readable can make exact bytes impossible: expanded dictionary words, transforms, `postProcess`, bytes shared by two blocks. For such a ROM (Illusion of Gaia, Robotrek) pass `mapping`: `testByteExact` then takes only the other files from `extracted/` and reads the asm from the ROM again, in memory, without those steps (`byteExactModule`). `mapping` holds the exceptions of the ROM, `{}` for none: header values, rewrites to leave out, and the few ranges that are kept as bytes (`rawRanges`). See `BYTE_EXACT_US` in `src/index.ts` of the Illusion of Gaia and Robotrek repositories. Keep that list short and give a reason for each entry: raw ranges come back unchanged whatever the mapping says, so the test proves nothing about them.
+
+If the test fails, these are the usual causes:
 
 | Cause | Remedy |
 |---|---|
@@ -69,7 +79,7 @@ A second region gets its own test, `npm run test-jp`. Where `extracted/` does no
 
 A new project passes from its all-`Binary` baseline on, so add the test there and keep it passing.
 
-State on 2026-12-22 with core 1.0.13, measured with the steps above:
+State on 2026-12-22 with core 1.0.14, measured with the steps above:
 
 | ROM | Byte-exact | Command |
 |---|---|---|
@@ -77,10 +87,12 @@ State on 2026-12-22 with core 1.0.13, measured with the steps above:
 | Brain Lord US, JP | Yes | `npm test`, `npm run test-jp` |
 | Romancing SaGa JP | Yes | `npm test` |
 | Terranigma EU, JP | Yes | `npm test`, `npm run test-jp` |
-| Illusion of Gaia US | No. With original packed data, `palette_bundles` finds no room | `npm run test:rom`; `npm test` runs the tests of the tools |
-| Robotrek US | No. With original packed data, 39 % of the bytes differ and the ROM is too large | `npm test` |
+| Illusion of Gaia US | Yes | `npm run test:rom`; `npm test` runs the tests of the tools |
+| Robotrek US | Yes | `npm test` |
 
-The JP tests of both stop with an error: Illusion of Gaia (`test:rom-jp`) does not extract, and Robotrek (`test-jp`) has a duplicate label. Soul Blazer JP has no test: its ROM is not set up.
+`pinnedLayout` in `config.json`: off for Soul Blazer, Illusion of Gaia, Robotrek and Terranigma, which are pinned only in the test. Brain Lord needs it for its `package` files, and Romancing SaGa does not fit without it (`frozen_lake_01_map`).
+
+The JP tests of Illusion of Gaia and Robotrek fail because those mappings are not finished. Illusion of Gaia (`test:rom-jp`) does not extract: six palettes in `db-jp/files.json` end before they start. Robotrek (`test-jp`) finds no room for `unk36_list_0FD000` and `tilemap_157F4D`; ten blocks come back with another size. Soul Blazer JP has no test: its ROM is not set up.
 
 ## Baseline gate
 

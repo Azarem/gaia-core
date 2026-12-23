@@ -20,7 +20,7 @@ Core writes the cartridge header itself, from `config.json`. Never map it as a p
 | `directPage` | D of the game's code, turns on direct page names, see [06](06-code.md#direct-page-names) |
 | `compression`, `uncompress`, `keepPacked` | See [11](11-compression.md) |
 | `sfxLocation`, `sfxCount`, `sfxType`, `sfxPack` | Quintet sound list. `sfxPack` is the order for the rebuild, default `sfxType` |
-| `oddLocationBase`, `oddLocationSpan` | For `OddLocation` pointers (Robotrek) |
+| `oddLocationBase`, `oddLocationSpan` | Deprecated. Use the module's `oddLocation`, see [08](08-references-and-banks.md#oddlocation) |
 | `entryPoints` | Extra start points for code |
 
 The ROM size byte, the complement and the checksum are calculated. Do not set them.

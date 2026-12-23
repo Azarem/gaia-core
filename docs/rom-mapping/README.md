@@ -2,7 +2,7 @@
 
 How to take a SNES ROM from nothing to a baserom repository: a database that `@gaialabs/core` uses to extract the ROM to readable assembly and files, and to rebuild it. Written for agents. It covers setup, the order of work, the database formats, and the mistakes earlier projects made.
 
-The guide was checked against the core source at version 1.0.13 (2026-12-22). Where it and the code disagree, the code is right: fix the guide.
+The guide was checked against the core source at version 1.0.14 (2026-12-22). Where it and the code disagree, the code is right: fix the guide.
 
 ## Rules that are not negotiable
 
@@ -59,7 +59,7 @@ A baserom keeps its database in `us/` or `jp/` (Illusion of Gaia: `db-us/`, `db-
 | `copdef.json` | Operands of `COP` commands | 06 |
 | `mnemonics.json` | Names of RAM addresses | 14 |
 | `groups.json` | Groups and scenes | 05 |
-| `transforms.json` | Text replacements after extraction (last resort) | 08 |
+| `transforms.json` | Text replacements after extraction (last resort; game changes belong in patches) | 08 |
 
 `scenes.json` and `fixups.json` are not part of the module: core does not read them.
 

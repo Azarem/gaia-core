@@ -314,7 +314,10 @@ export class TypeParser {
 
     let adrs: Address | undefined;
     let loc: number;
-    if(addrType === AddressType.Location || hasOffset) {
+    const oddLocation = addrType === AddressType.OddLocation && !hasOffset ? this._blockReader._root.oddLocation : undefined;
+    if(oddLocation) {
+      loc = oddLocation.decode(offset | (bank! << 16), this._romDataReader.position - 3);
+    } else if(addrType === AddressType.Location || hasOffset) {
       loc = offset | (bank! << 16);
       if(hasOffset && !this._blockReader._currentChunk!.compressed) loc += this._blockReader._currentChunk!.location;
       //adrs = Address.fromInt(loc, this._blockReader._root.config.memoryMode);

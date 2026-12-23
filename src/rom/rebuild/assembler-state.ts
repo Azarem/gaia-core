@@ -390,6 +390,14 @@ export class AssemblerState {
         // Reset current assembler line
         this.context.lineBuffer = '';
 
+        // A block may close on the line of its last instruction (`Label#3 { LDA #$CFFC }`). An operand never holds a
+        // brace, so the instruction ends there and the brace is read next
+        const close = operand?.indexOf('}') ?? -1;
+        if (close >= 0) {
+          this.context.lineBuffer = operand!.substring(close);
+          operand = operand!.substring(0, close).trimEnd();
+        }
+
         // No operand instructions
         if (!operand) {
           const opCode = codes.find(x => this.root.addrLookup[x.mode].size === 1);

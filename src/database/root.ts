@@ -17,7 +17,7 @@ import type { TransformWarning } from '../types/transforms';
 import { DbScene } from './scenes';
 import { DbGroup } from './groups';
 import { resolveCompression } from '../compression';
-import { DbGameRomModule } from './modules';
+import type { DbGameRomModule, OddLocationCodec } from './modules';
 import { BlockWriter } from '../rom/extraction/writer';
 import { BlockReader } from '../rom/extraction/blocks';
 import { RomWriter } from '../rom/rebuild/writer';
@@ -71,6 +71,7 @@ export interface DbRoot {
   blockNotes: Record<string, string>;
   partNotes: Record<string, string>;
   types: Record<number, string>;
+  oddLocation?: OddLocationCodec;
   /** `transforms.json` blocks that do not exist in `blocks.json` (found at load time). */
   transformWarnings: TransformWarning[];
 }
@@ -329,10 +330,49 @@ export class DbRootUtils {
       blockNotes: module.blockNotes ?? {},
       partNotes: module.partNotes ?? {},
       types: typeLookup,
+      oddLocation: module.oddLocation,
       transformWarnings
     };
 
     return root;
+  }
+
+  /** Gives a source file of the rebuild what the database knows about it: its original place and how it is packed */
+  public static placeSource(root: DbRoot, chunkFile: ChunkFile): void {
+    const type = chunkFile.type;
+    const sourceFile = root.files.find(x => x.name === chunkFile.name && x.type === type.name);
+    if (sourceFile) {
+      chunkFile.location = sourceFile.start;
+      chunkFile.originalLocation = sourceFile.start;
+      chunkFile.originalSize = sourceFile.size;
+      chunkFile.crossPage = sourceFile.crossPage;
+      chunkFile.split = sourceFile.split;
+      chunkFile.package = sourceFile.package;
+      chunkFile.offsetTable = sourceFile.offsetTable;
+      chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
+      chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
+      chunkFile.compression = sourceFile.compression ?? chunkFile.compression;
+      chunkFile.base = sourceFile.base ?? chunkFile.base;
+      chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
+    } else if (type.isBlock) {
+      const sourceBlock = root.blocks.find(x => x.name === chunkFile.name);
+      if(sourceBlock) {
+        chunkFile.location = sourceBlock.parts[0].start;
+        chunkFile.originalLocation = sourceBlock.parts[0].start;
+        chunkFile.originalSize = sourceBlock.parts[sourceBlock.parts.length - 1].end - sourceBlock.parts[0].start;
+        const runs: { start: number; end: number; label?: string }[] = [];
+        for (const part of sourceBlock.parts) {
+          const last = runs[runs.length - 1];
+          if (last && last.end === part.start) last.end = part.end;
+          else runs.push({ start: part.start, end: part.end, label: part.name });
+        }
+        if (runs.length > 1) chunkFile.originalRuns = runs;
+        chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
+        chunkFile.base = sourceBlock.base ?? chunkFile.base;
+      }
+    } else if (type.isPatch) {
+      chunkFile.upper = true;
+    }
   }
 
   public static async applyFolder(root: DbRoot, folderPath: string, sourceFiles: ChunkFile[] = [], group?: string) : Promise<ChunkFile[]> {
@@ -365,40 +405,7 @@ export class DbRootUtils {
       }
       
       if(!existing){
-        const sourceFile = root.files.find(x => x.name === entry.name && x.type === type.name);
-        if (sourceFile) {
-          chunkFile.location = sourceFile.start;
-          chunkFile.originalLocation = sourceFile.start;
-          chunkFile.originalSize = sourceFile.size;
-          chunkFile.crossPage = sourceFile.crossPage;
-          chunkFile.split = sourceFile.split;
-          chunkFile.package = sourceFile.package;
-          chunkFile.offsetTable = sourceFile.offsetTable;
-          chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
-          chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
-          chunkFile.compression = sourceFile.compression ?? chunkFile.compression;
-          chunkFile.base = sourceFile.base ?? chunkFile.base;
-          chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
-        } else if (type.isBlock) {
-          const sourceBlock = root.blocks.find(x => x.name === entry.name);
-          if(sourceBlock) {
-            chunkFile.location = sourceBlock.parts[0].start;
-            chunkFile.originalLocation = sourceBlock.parts[0].start;
-            chunkFile.originalSize = sourceBlock.parts[sourceBlock.parts.length - 1].end - sourceBlock.parts[0].start;
-            const runs: { start: number; end: number; label?: string }[] = [];
-            for (const part of sourceBlock.parts) {
-              const last = runs[runs.length - 1];
-              if (last && last.end === part.start) last.end = part.end;
-              else runs.push({ start: part.start, end: part.end, label: part.name });
-            }
-            if (runs.length > 1) chunkFile.originalRuns = runs;
-            chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
-            chunkFile.base = sourceBlock.base ?? chunkFile.base;
-          }
-        } else if (type.isPatch) { 
-          chunkFile.upper = true;
-        }
-        
+        this.placeSource(root, chunkFile);
         chunkFiles.push(chunkFile);
       }
     }
@@ -428,7 +435,7 @@ export class DbRootUtils {
         if (!block.rawData) continue;
         await saveFileAsBinary(filePath, block.rawData);
       }
-      if (root.config.keepPacked && !root.config.uncompress && block.packedData) {
+      if (root.config.keepPacked && block.packedData) {
         await saveFileAsBinary(`${filePath}.packed`, block.packedData);
       }
     }

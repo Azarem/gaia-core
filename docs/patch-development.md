@@ -250,6 +250,7 @@ Label-= [ ... ]         ;          Label.prepend [ ... ]
 Label+= [ ... ]         ;          Label.append [ ... ]
 Label#1F { ... }        ;          Label.at(1F) { ... }
 Label# { ... }          ;          Label.at { ... }          (offset 0)
+Label#1F/3 { ... }      ;          Label.at(1F/3) { ... }    (exactly 3 bytes; /0 inserts, an empty block deletes)
 ```
 
 Verbs are case-insensitive and must be the text after the **last `.`** of the label (`Label.at(1F)` is the only verb that takes an argument, and it is hex). Both forms work with the colon one-liner style (`Label+=: entry < ... >`, `Label.append: entry < ... >`).
@@ -417,15 +418,35 @@ CopySiblingFollowState#1 {
 CopySiblingFollowState# { NOP }
 
 ; Verb form of the first example:
-CopySiblingFollowState.at(1) { NOP NOP NOP }
+CopySiblingFollowState.at(1) {
+    NOP
+    NOP
+    NOP
+}
+
+; A block of one instruction may be written on one line:
+CopySiblingFollowState#4 { LDA $7F0016, X }
 ```
 
-Rules:
+**With a length**, `Label#[hex]/[hex]` (`Label.at([hex]/[hex])`) replaces exactly that many bytes, whatever the size of the new content:
+
+```asm
+ReturnToScript#4/0 {          ; insert before the instruction at offset 4
+    LDA $0C
+    STA $02
+}
+CreditsTick#7/3 { JSL $@CreditPositionLookup }   ; a 3-byte JSR becomes a 4-byte JSL
+EraseDecline#A/C { }          ; delete 12 bytes
+```
+
+Such a range must start and end between two instructions or values; nothing is swallowed. Inserted code can push a branch in the same block out of range.
+
+Rules (the size and swallowing rules are for the form without a length):
 
 - **Offsets are hex**, relative to the start of the matched part (not the file).
 - **Crossing data is swallowed whole.** Part contents are stored as discrete objects (instructions, words, pointers, strings). Any object only partly covered by `[offset, offset + size)` is removed entirely and replaced by the new content, which is placed where the first removed object began. If the range is not aligned to object boundaries the target part's size changes by `newSize - removedBytes` (a 1-byte `#2` replacement over a 3-byte instruction at offset 1 shrinks the part by 2).
 - **The range must fit in the part.** `offset + size` beyond the part's end is a build error — `#` never spills into the next label. For parts with sub-labels, target the sub-label itself.
-- **The target part is edited in place**, so references to it stay valid and `masterLookup` is unchanged. Multiple `#` overrides on the same label apply in patch order; later offsets are measured against the already-modified part.
+- **The target part is edited in place**, so references to it stay valid and `masterLookup` is unchanged. Multiple `#` overrides on the same label apply in patch order. **Offsets are always those of the part before any patch**: when an earlier `#` or `-=` changed its size, core adjusts later offsets, so patch files do not depend on each other's order. A range that overlaps bytes already replaced with content of another size is an error.
 - **Chained inserts** following a `#` override are placed after the target part, same as `!`.
 - The replacement block's content can contain label references (`$&label`, `$@label`) — they resolve at write time like any other code.
 - Unlike `!`, no sub-label orphaning occurs: untouched bytes (and any sub-labels) are left as they were. Prefer `#` over `!` for small in-place edits.
@@ -752,9 +773,9 @@ loc_02C212! {
 }
 ```
 
-### When to Use Transforms Instead of Overrides
+### Changing Only a Constant
 
-When the only change to a block is a **constant value** (e.g., a button mask in a COP call), prefer **`transforms.json`** over label overrides. Transforms apply regex replacements to the extracted `.asm` text during extraction, avoiding all sub-label issues. See [Transforms vs Overrides](#transforms-vs-overrides) below.
+When the only change is a **constant value** (e.g., a button mask in a COP call), replace just those bytes with [`Label#offset`](#byte-replacement---at) instead of the whole label. Nothing else in the block is touched, so there are no sub-label issues, and the extracted `.asm` keeps the original value. See [Transforms vs Overrides](#transforms-vs-overrides) below.
 
 ### Override Example — Internal Label
 
@@ -1027,9 +1048,12 @@ The rebuild will:
 
 | Approach | Use When | Example |
 |----------|----------|---------|
-| **`transforms.json`** | Changing a constant value (mask, offset, string) without restructuring code | Button mask `#$8001` → `#$8000` in a COP call |
-| **Label override (`!`)** | Restructuring code logic, adding/removing instructions, changing control flow | Simplifying L/R alternation to a single check |
-| **Both** | Base constants via transforms + structural changes via overrides | Transforms handle all mask swaps; overrides handle simplified charge tick |
+| **Byte replacement (`Label#offset`)** | Changing a constant value (mask, offset, text) without restructuring code | `AttackLoop#4 { COP [BranchIfPressed] ( #$0081, &Attack ) }` |
+| **Byte replacement with a length (`Label#offset/length`)** | Removing or inserting a few instructions | `EraseConfirm#47/9 { }` deletes 9 bytes |
+| **Label override (`!`)** | Restructuring code logic, changing control flow | Simplifying L/R alternation to a single check |
+| **`transforms.json`** | Last resort: a change to the extracted text that no patch can express | |
+
+**Prefer patches.** A transform changes the extracted `.asm`, so the source no longer shows what the ROM contains, notes describe the wrong values, and a byte-exact build has to skip it. A regex can also silently stop matching. A patch leaves the source as it is and gives an error when its label is gone. Many small changes of one kind belong in one patch file, with the old value in a comment on each line.
 
 ### transforms.json Format
 
@@ -1079,14 +1103,6 @@ This changes `#$0030, &RunSouth` → `#$0010, &RunSouth` (and similarly for Nort
 
 This removes the 4-line remap variable write block from the extracted text.
 
-### Why Transforms Avoid Sub-Label Issues
-
-With label overrides, changing a constant in one block means overriding that entire block — and then also overriding every sub-label to prevent orphaning. For a block with 3 sub-labels, that's 4 override labels just to change one `#$8000` to `#$0080`.
-
-With transforms, the regex operates on the extracted text **before** assembly. Sub-labels are just text — the regex replaces the constant in-place and the block structure is untouched.
-
-**Rule of thumb:** If you're writing more than 3 label overrides that each only change a mask constant, convert them to transforms instead.
-
 ### Transform Application Order
 
 1. Engine extracts ROM to `.asm` text
@@ -1095,7 +1111,7 @@ With transforms, the regex operates on the extracted text **before** assembly. S
 4. During rebuild, the assembler reads the (already-transformed) `.asm` files
 5. Patch overrides replace specific labels in the assembled output
 
-Transforms and overrides are complementary: transforms handle the base extracted code, overrides handle targeted structural changes. If a label is both transformed AND overridden, the override wins (it replaces the block entirely — the transformed text is never used for that label).
+If a label is both transformed and overridden, the override wins: it replaces the part, so the transformed text is never used for that label. The offsets of `Label#offset` count in the transformed text.
 
 ### Unapplied Transform Warnings
 
@@ -1218,7 +1234,7 @@ loc_02C212! { ...consumption code... RTS }
 **Prevention:**
 1. Before overriding a label, check the extracted `.asm` for internal colon labels within its braces
 2. Override every sub-label with `!` (even if just `NOP` or `RTS`)
-3. **Better:** Use `transforms.json` for simple constant changes instead of overrides — transforms operate on text and don't have sub-label issues
+3. **Better:** For simple constant changes use `Label#offset`, which replaces only those bytes and leaves the sub-labels alone
 
 ### Tag Constants Must Match Operand Width
 
@@ -1381,7 +1397,7 @@ IOG uses an **action flag remap system** that converts physical SNES button pres
 
 **Rule:** Always test action flags against `joypadCurrent`/`joypadHeld`, never raw hardware buttons. Game code checks for action flags like `#$8000` (confirm / interact), `#$4000` (cancel), `#$0080` (attack), `#$0008` (use item), `#$0040` (run), `#$0004` (cycle item). Physical A feeds both `$8000` and `$0080` (`$8080`) and physical B feeds both `$4000` and `$0008` (`$4008`), so a test for a single bit fires from the same button as its partner bit.
 
-The remap pipeline is defined in `baserom/patches/InputRemap.patch.asm`. The button mask constants in extracted code are set by `transforms.json` during extraction (see [Transforms vs Overrides](#transforms-vs-overrides) below).
+The remap pipeline is defined in `baserom/patches/InputRemap.patch.asm`. The button mask constants of the original code are changed by `baserom/player-input/InputMasks.patch.asm` (see [Transforms vs Overrides](#transforms-vs-overrides) below).
 
 **Remap variable → physical button mapping.** Each variable holds the logical mask that its physical button produces; `VBlankWaitAndJoypad` ORs it into the remapped pad word when the button is pressed and the variable is nonzero.
 

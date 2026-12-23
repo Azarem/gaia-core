@@ -17,7 +17,7 @@ The goal is no `Binary` part at the end. Each range is one of these:
 | `Offset` | 2 | Address in a bank |
 | `Address` | 3 | SNES address |
 | `Location` | 3 | File offset, not a SNES address |
-| `OddLocation` | 3 | A Quintet calculation; does not survive a rebuild without a patch |
+| `OddLocation` | 3 | A calculation of one game (Robotrek), supplied by its baserom, see [08](08-references-and-banks.md#oddlocation) |
 | `Binary` | any | Raw bytes |
 | `Code`, `Branch` | any | Code; `Branch` is internal |
 

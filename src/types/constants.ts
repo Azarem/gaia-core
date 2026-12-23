@@ -19,6 +19,8 @@ export interface PatchOverride {
   kind: PatchOverrideKind;
   /** Byte offset into the target block (only meaningful for `bytes`; 0 otherwise) */
   offset: number;
+  /** Bytes of the target block to replace (`bytes` with a length, `Label#1F/3`); undefined = the size of the new content */
+  length?: number;
 }
 
 const OVERRIDE_SYMBOLS: Record<string, PatchOverrideKind> = {
@@ -39,7 +41,7 @@ const OVERRIDE_VERBS: Record<string, PatchOverrideKind> = {
 };
 
 /** `Label.verb` / `Label.at(1F)` */
-const OVERRIDE_VERB_REGEX = /^(.+)\.(replace|before|after|prepend|append|at)(?:\(([0-9a-f]*)\))?$/i;
+const OVERRIDE_VERB_REGEX = /^(.+)\.(replace|before|after|prepend|append|at)(?:\(([0-9a-f]*)(?:\/([0-9a-f]+))?\))?$/i;
 
 /**
  * ROM processing constants
@@ -84,7 +86,7 @@ export class RomProcessingConstants {
    * `(` and `)` are symbol characters, so this label must be recognised before the line is split into
    * mnemonic/operand. It must be followed by a block opener (`{`, `[`) or colon label.
    */
-  public static readonly AT_LABEL_REGEX = /^[^\s,<>()\[\]{}:`~|]+\.at\([0-9a-f]*\)(?=\s*[\[{:])/i;
+  public static readonly AT_LABEL_REGEX = /^[^\s,<>()\[\]{}:`~|]+\.at\([0-9a-f]*(?:\/[0-9a-f]+)?\)(?=\s*[\[{:])/i;
 
   
   // Platform detection that works in both Node.js and web environments
@@ -114,10 +116,11 @@ export class RomProcessingConstants {
    * - `Label+=`     merge content onto the tail (end) of the matched block
    * - `Label#`      replace bytes at offset 0 of the matched block
    * - `Label#1F`    replace bytes at hex offset 0x1F of the matched block
+   * - `Label#1F/3`  replace exactly 3 bytes (hex) there: `/0` inserts, and an empty block deletes
    *
    * Verb forms (case-insensitive; the verb must follow the last `.` of the label):
    * `Label.replace`, `Label.before`, `Label.after`, `Label.prepend`, `Label.append`,
-   * `Label.at` / `Label.at(1F)`
+   * `Label.at` / `Label.at(1F)` / `Label.at(1F/3)`
    *
    * Any form may be prefixed with the owning file/block name and a period for readability
    * (`dm44_cell_door.code_05D54B-=`, `dm44_cell_door.code_05D54B.append`). The prefix is purely
@@ -135,7 +138,7 @@ export class RomProcessingConstants {
       const kind = OVERRIDE_VERBS[verb[2].toLowerCase()];
       const hex = verb[3];
       if (hex !== undefined && kind !== 'bytes') return null; // Only `.at` takes an argument
-      return { name: RomProcessingConstants.stripBlockPrefix(verb[1]), kind, offset: hex ? parseInt(hex, 16) : 0 };
+      return { name: RomProcessingConstants.stripBlockPrefix(verb[1]), kind, offset: hex ? parseInt(hex, 16) : 0, length: verb[4] ? parseInt(verb[4], 16) : undefined };
     }
 
     // Symbol forms - compound (`+=`, `-=`) before single character
@@ -145,12 +148,13 @@ export class RomProcessingConstants {
       return { name: RomProcessingConstants.stripBlockPrefix(label.slice(0, -suffix.length)), kind: symbolKind, offset: 0 };
     }
 
-    // Byte replacement: `Label#` / `Label#1F`
+    // Byte replacement: `Label#` / `Label#1F` / `Label#1F/3`
     const hashIx = label.lastIndexOf('#');
     if (hashIx > 0) {
-      const hex = label.substring(hashIx + 1);
-      if (/^[0-9a-f]*$/i.test(hex)) {
-        return { name: RomProcessingConstants.stripBlockPrefix(label.substring(0, hashIx)), kind: 'bytes', offset: hex.length ? parseInt(hex, 16) : 0 };
+      const range = /^([0-9a-f]*)(?:\/([0-9a-f]+))?$/i.exec(label.substring(hashIx + 1));
+      if (range) {
+        const hex = range[1];
+        return { name: RomProcessingConstants.stripBlockPrefix(label.substring(0, hashIx)), kind: 'bytes', offset: hex.length ? parseInt(hex, 16) : 0, length: range[2] ? parseInt(range[2], 16) : undefined };
       }
     }
 

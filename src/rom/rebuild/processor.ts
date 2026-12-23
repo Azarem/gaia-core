@@ -11,6 +11,9 @@ import type { TypedNumber } from '../../types/operands';
 import type { ICompressionProvider } from '../../types/compression';
 import { MemoryMapMode } from '../../types/addressing';
 
+/** Per part, the changes of its size that patches have made, in offsets of the part as it was before them */
+type ResizedParts = Map<AsmBlock, { offset: number; removed: number; added: number }[]>;
+
 /**
  * ROM rebuild processor
  * Converted from ext/GaiaLib/Rom/Rebuild/RomProcessor.cs
@@ -204,6 +207,7 @@ export class RomProcessor {
   }
 
   public static applyPatches(asmFiles: ChunkFile[], patches: ChunkFile[], masterLookup: Record<string, AsmBlock>): void {
+    const resized: ResizedParts = new Map();
     for (const patch of patches) {
       if(!patch.parts) continue;
 
@@ -236,7 +240,7 @@ export class RomProcessor {
 
           switch (override.kind) {
             case 'bytes':
-              RomProcessor.replaceBytes(patch, match, newPart, override.offset);
+              RomProcessor.replaceBytes(patch, match, newPart, override.offset, override.length, resized);
               dstIx++;
               continue;
             case 'replace':
@@ -251,6 +255,7 @@ export class RomProcessor {
               //Chained inserts that follow land before (head) or after (tail) the target block.
               RomProcessor.checkOpenList(patch, match, newPart, override.kind === 'tail');
               RomProcessor.insertAtEnd(match, newPart, override.kind === 'tail');
+              if (override.kind === 'head') RomProcessor.recordResize(resized, match, 0, 0, newPart.size);
               if (override.kind === 'tail') dstIx++;
               continue;
             case 'after':
@@ -341,25 +346,34 @@ export class RomProcessor {
   }
 
   /**
-   * Applies a `Label#offset` / `Label.at(offset)` byte-replacement override.
+   * Applies a `Label#offset` / `Label#offset/length` / `Label.at(offset/length)` byte-replacement override.
    *
-   * The replacement block's content overwrites `replacement.size` bytes of the target block,
-   * starting `offset` bytes into it. Target data is stored as discrete objects (instructions,
-   * words, strings, pointers...), so any object that is only partially covered by the range
-   * is swallowed whole by the replacement. Consequently the target block's size changes by
-   * (replacement size - bytes actually removed) whenever the range does not fall on object
-   * boundaries.
+   * Without a length, the replacement's content overwrites `replacement.size` bytes of the target block, starting
+   * `offset` bytes into it. Target data is stored as discrete objects (instructions, words, strings, pointers...),
+   * so any object that is only partially covered by the range is swallowed whole by the replacement. Consequently the
+   * target block's size changes by (replacement size - bytes actually removed) whenever the range does not fall on
+   * object boundaries.
+   *
+   * With a length, exactly that many bytes are replaced, whatever the size of the new content: 0 inserts, and an
+   * empty block deletes. The range must then start and end between two objects.
+   *
+   * The offset is that of the part as it was before any patch: `resized` holds the earlier changes of its size.
    */
-  private static replaceBytes(patch: ChunkFile, target: AsmBlock, replacement: AsmBlock, offset: number): void {
-    const label = replacement.label;
-    const length = replacement.size;
-    if (length <= 0) throw new Error(`Patch ${patch.name} byte replacement '${label}' has no content`);
+  private static replaceBytes(patch: ChunkFile, target: AsmBlock, replacement: AsmBlock, offset: number, length: number | undefined, resized: ResizedParts): void {
+    const where = `Patch ${patch.name} byte replacement '${replacement.label}'`;
+    const exact = length !== undefined;
+    const count = length ?? replacement.size;
+    if (!exact && count <= 0) throw new Error(`${where} has no content`);
 
-    const start = offset;
-    const end = offset + length;
+    let start = offset;
+    for (const edit of resized.get(target) ?? []) {
+      if (offset >= edit.offset + edit.removed) start += edit.added - edit.removed;
+      else if (offset + count > edit.offset) throw new Error(`${where} overlaps bytes that an earlier patch replaced with content of another size`);
+    }
+    const end = start + count;
     if (end > target.size) {
       throw new Error(
-        `Patch ${patch.name} byte replacement '${label}' covers 0x${start.toString(16).toUpperCase()}-0x${(end - 1).toString(16).toUpperCase()} ` +
+        `${where} covers 0x${start.toString(16).toUpperCase()}-0x${(end - 1).toString(16).toUpperCase()} ` +
         `but target block is only 0x${target.size.toString(16).toUpperCase()} bytes`
       );
     }
@@ -369,21 +383,42 @@ export class RomProcessor {
     let first = -1;
     let last = -1;
     let removed = 0;
+    let from = start;
     for (let i = 0; i < target.objList.length && pos < end; i++) {
       const size = RomProcessingConstants.getSize(target.objList[i]);
       if (size > 0 && pos + size > start) {
-        if (first < 0) first = i;
+        if (first < 0) {
+          first = i;
+          from = pos;
+        }
         last = i;
         removed += size;
       }
       pos += size;
     }
 
-    if (first < 0) throw new Error(`Patch ${patch.name} byte replacement '${label}' does not overlap any data in the target block`);
+    if (exact && (count > 0 ? from !== start || removed !== count : pos !== start)) {
+      throw new Error(`${where} does not start and end between two instructions or values`);
+    }
+    if (count === 0) {
+      // Insert before the object that starts here, or at the end of the part
+      pos = 0;
+      for (first = 0; first < target.objList.length && pos < start; first++) pos += RomProcessingConstants.getSize(target.objList[first]);
+      last = first - 1;
+    } else if (first < 0) {
+      throw new Error(`${where} does not overlap any data in the target block`);
+    }
 
     target.objList.splice(first, last - first + 1, ...replacement.objList);
-    target.size += length - removed;
+    target.size += replacement.size - removed;
+    RomProcessor.recordResize(resized, target, offset - (start - from), removed, replacement.size);
+  }
+
+  /** Remembers a change of a part's size, so that later `Label#offset` overrides can still use the original offsets */
+  private static recordResize(resized: ResizedParts, target: AsmBlock, offset: number, removed: number, added: number): void {
+    if (removed === added) return;
+    const edits = resized.get(target) ?? [];
+    edits.push({ offset, removed, added });
+    resized.set(target, edits);
   }
 }
-
-

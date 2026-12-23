@@ -1281,7 +1281,7 @@ plans/extracted-audit/
 **When the tool is *not* the right choice:**
 
 - Renames (`db-us/names/bankNN.json`, `blocks.json`), `overrides.json`, `transforms.json` and code changes are outside its scope.
-- For a constant value swap use `transforms.json`, not a comment or note.
+- To change a constant value use a patch (`Label#offset`), not a comment or note.
 - Do not hand-edit the `.asm` expecting it to reach `notes/`: nothing reads the `.asm` back (the `ingest` and `annotate` commands were removed). Use `merge`.
 - Do not write a helper script for notes, comments or names. If `merge` or `names` lacks a feature, extend the tool in `src/` and document it here.
 

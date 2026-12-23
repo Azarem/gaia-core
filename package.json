@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/core",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "GaiaLabs TypeScript Core Library - Universal ROM processing engine",
   "funding": "https://github.com/sponsors/Azarem",
   "type": "module",

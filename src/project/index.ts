@@ -10,3 +10,4 @@ export * from './config';
 // This will be implemented in project-config todo task
 
 export * from './extract-state';
+export * from './byte-exact'

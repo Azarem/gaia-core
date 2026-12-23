@@ -1,6 +1,20 @@
 import { DbAddressingMode, DbStringType, CopDef, DbConfig, DbStruct, DbBlock, DbGroup, DbTransform, DbFile, DbFileType, DbHeader } from ".";
 import { PackageFileEntry } from "../static/types";
 
+/**
+ * The calculation behind the 3-byte `OddLocation` pointers (`!label`) of one game, supplied by its baserom module.
+ * `position` is the ROM location of the first byte of the pointer; `value` its three bytes, little endian.
+ */
+export interface OddLocationCodec {
+    /** The ROM location a pointer leads to */
+    decode(value: number, position: number): number
+    /**
+     * The pointer to a ROM location. Only used with `pinnedLayout`; other rebuilds write the plain location, for a
+     * loader that is patched to read it. Throws if the game cannot reach the location from there.
+     */
+    encode(location: number, position: number): number
+}
+
 export interface DbGameRomModule {
     projectFiles?: PackageFileEntry[]
     baseRomFiles?: PackageFileEntry[]
@@ -24,4 +38,6 @@ export interface DbGameRomModule {
     comments?: Record<number, string>
     blockNotes?: Record<string, string>
     partNotes?: Record<string, string>
+    /** How `OddLocation` pointers are read and, in pinned builds, written */
+    oddLocation?: OddLocationCodec
 }

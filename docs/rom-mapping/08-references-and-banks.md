@@ -94,7 +94,9 @@ RS1's command pool counts from two origins, so its table is two blocks with thei
 
 ## transforms.json
 
-Regular expressions applied to the text of a block after extraction. Last resort: they are not checked, they can stop matching when a note is added, and they turn the automatic empty-list notation off for the file. Use a label, rewrite, type or struct first. `merge` refuses notes that would break a transform.
+Regular expressions applied to the text of a block after extraction. Last resort: they are not checked, they can stop matching when a note is added, and they turn the automatic empty-list notation off for the file. Use a label, rewrite, type or struct first.
+
+Never use them to change the game. The extracted text must show what the ROM contains; put changes in a patch (`Label#offset` replaces single values, see [patch development](../patch-development.md#transforms-vs-overrides)). `merge` refuses notes that would break a transform.
 
 ## Checks
 
@@ -103,3 +105,13 @@ Regular expressions applied to the text of a block after extraction. Last resort
 - [ ] SHA-1 unchanged after each batch
 - [ ] Only a few `.bXX` suffixes, and you know why each is there
 - [ ] A test that moves one movable block still boots
+
+## OddLocation
+
+`!label` is a 3-byte pointer whose calculation belongs to one game, so it lives in the baserom and not in core. The game module supplies it (core 1.0.14 or later):
+
+```ts
+export const db: DbGameRomModule = { /* ... */ oddLocation: { decode(value, position) { /* ROM location */ }, encode(location, position) { /* pointer */ } } };
+```
+
+`value` is the three bytes, little endian, and `position` the ROM location of the first of them. Extraction uses `decode`. `encode` is used only with `pinnedLayout`; every other rebuild writes the plain ROM location, which needs a patched loader. Let `encode` throw for a location the game cannot reach. The model is `src/odd-location.ts` in `gaia-robotrek-baserom`: decoding and encoding again gives the original bytes for all 762 pointers.
