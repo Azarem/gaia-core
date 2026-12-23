@@ -48,6 +48,40 @@ npm run merge -- --check
 
 Run the first two in this order. The last two only read and can run at the same time. The step passes when all four succeed without new warnings **and** the SHA-1 is as expected. Extract and rebuild take only seconds (about 5 for Brain Lord, 7 for RS1), so run them after every change.
 
+Run `npm test` as well at the end of a phase, and after any change of types, strings, files or layout.
+
+## Byte-exact test
+
+**Every ROM has a test mode that rebuilds it byte for byte.** It exists for automated tests: it shows that the database describes the ROM completely and that a core change broke nothing. It is separate from the normal rebuild, which may place things freely and applies patches. The model is `testPinned` in `gaia-blazer-baserom/src/index.ts`, run with `npm test`:
+
+1. Load the database and set `pinnedLayout = true` in memory. `config.json` keeps the value the normal rebuild needs.
+2. Rebuild `extracted/` **alone**, without `baserom/` patches and modules, to a file of its own (`rebuilt/pinned-test.smc`).
+3. Compare its SHA-1 with that of the original ROM. Print both, and exit with 1 when they differ.
+
+A second region gets its own test. If the test fails, these are the usual causes:
+
+| Cause | Remedy |
+|---|---|
+| Packed files are stored unpacked, or our packer gives other bytes | `uncompress: false` and `keepPacked: true`, see [11](11-compression.md#setting-it). Both must also be set **when the tree is extracted**, otherwise there are no `.packed` files |
+| Unused space is not mapped, so moved files fill it | Filler files of a `pinnedOnly` type, see [10](10-files-graphics-audio.md#filetypesjson) |
+| A text comes back with another size | `dictionaryOrder`, `dictionaryWordStart`, raw strings, see [09](09-strings.md#dictionaries) |
+| Bank mirrors or header fields | [08](08-references-and-banks.md#bank-mirrors), [12](12-header-and-checksum.md) |
+
+A new project passes from its all-`Binary` baseline on, so add the test there and keep it passing.
+
+State on 2026-12-22 with core 1.0.13, measured with the steps above:
+
+| ROM | Byte-exact | `npm test` |
+|---|---|---|
+| Soul Blazer US | Yes | Yes |
+| Brain Lord US, JP | Yes | To add |
+| Romancing SaGa JP | Yes | To add |
+| Terranigma EU, JP | Yes | To add |
+| Illusion of Gaia US | No. With original packed data, `palette_bundles` finds no room | Tests of the tools only |
+| Robotrek US | No. With original packed data, 39 % of the bytes differ and the ROM is too large | Script calls `vitest`, which is not installed |
+
+Illusion of Gaia JP does not extract, Robotrek JP stops on a duplicate label, and Soul Blazer JP was not run: its ROM is not set up.
+
 ## Baseline gate
 
 A stable SHA-1 proves only that the same input gives the same output. It says nothing about whether the output is a working ROM. A baseline needs all of these:
@@ -65,11 +99,12 @@ Brain Lord's first baseline (`e81c5e5c…`) passed on SHA alone and had two sepa
 | Comparison | Allowed |
 |---|---|
 | Rebuild with an earlier rebuild, whole file or byte by byte | Yes. This is the main gate |
+| The pinned test build with the original | Yes, in `npm test` only |
 | Rebuild with the all-`Binary` rebuild | Yes. Use `compare-rebuilds.mjs` (Brain Lord) to class the differences |
-| Bytes or locations of the original with the rebuild | No. See `.cursor/rules/no-rom-comparison.mdc` |
+| Bytes or locations of the original with the normal rebuild | No. See `.cursor/rules/no-rom-comparison.mdc` |
 | Bytes of the original with a decoder under test, for example compress(expand(x)) = x | Yes. This does not involve a rebuilt ROM |
 
-An original and its rebuild may differ for good reasons (checksum, bank mirrors, packing), and chasing those differences wastes time. If the SHA-1 of a rebuild happens to equal that of the original, note it: RS1 reaches this (`6ab826e7…`) and Brain Lord does not. It is not required.
+An original and its rebuild may differ for good reasons (checksum, bank mirrors, packing), and chasing those differences wastes time. If the SHA-1 of a rebuild happens to equal that of the original, note it: RS1 (`6ab826e7…`), Brain Lord (US `1398a08d…`, JP `fa656abd…`) and Terranigma reach this. It is not required of the normal rebuild, only of the [byte-exact test](#byte-exact-test).
 
 ## SHA-stable, and when that ends
 
@@ -90,6 +125,7 @@ Port from the finished region; do not map it again. Brain Lord matches code by i
 ## Final checklist
 
 - [ ] Coverage complete, no `Binary` part left without a reason
+- [ ] `npm test` passes: byte-exact
 - [ ] 0 undefined references, no unknown opcodes, no stray `BRK`/`COP`/`WDM`/`STP`
 - [ ] M/X and data bank correct at entry points reached through tables
 - [ ] Bank numbers in code are references

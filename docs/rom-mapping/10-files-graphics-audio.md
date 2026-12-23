@@ -2,7 +2,7 @@
 
 An asset that is edited with its own tool belongs in `files.json`, not in a block: graphics, tile sets, tile maps, palettes, sound. Keep as blocks what refers to labels, unless the file type has a `struct`.
 
-Move each asset out of the `Binary` blocks as soon as its format is known. The `to-file` operation of the RS1 `blocks` tool does this and keeps the rebuild identical; the other repositories do not have it yet.
+Move each asset out of the `Binary` blocks as soon as its format is known. The `to-file` operation of `blocks` does this and keeps the rebuild identical.
 
 ## files.json
 
@@ -68,9 +68,9 @@ Palette files keep their ROM size. Older cores padded them to 512 bytes.
 | Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
 | `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
 
-Use `true` for mapping and for a byte-exact test. It is needed for `crossPage` and `package`. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+Use `true` for mapping and for the [byte-exact test](04-workflow-and-gates.md#byte-exact-test), which sets it in memory. It is needed for `crossPage` and `package`. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
 
-Declare the filler at the end of banks as what it is. For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
+Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
 
 ## Packages: files with offset tables
 

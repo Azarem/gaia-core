@@ -15,7 +15,8 @@ Every one of these happened, or follows directly from how core works.
 | Extraction in a tracked repository to test core | Their files change | Scratch copies |
 | Research done late | Renaming and regrouping twice | Walkthrough and scene list first, [05](05-research-and-walkthrough.md) |
 | Asking User to play or send a save | Waiting | Warp, [03](03-emulator-and-tracing.md#warp-sweep) |
-| Bytes of the original compared with the rebuild | Chasing harmless differences | Compare rebuilds |
+| Bytes of the original compared with the normal rebuild | Chasing harmless differences | Compare rebuilds; leave the original to `npm test` |
+| `pinnedLayout` set in `config.json` only to pass the test | The normal rebuild is pinned too | The test sets it in memory |
 
 ## Tracing
 
@@ -73,6 +74,7 @@ Every one of these happened, or follows directly from how core works.
 
 - `npm install` may replace the link to the local core. Check with `realpath`.
 - Core source changed but not built: nothing happens.
-- `blocks` without `--env-file-if-exists=.env.local` has no `ROM_PATH`. It then uses a ROM it finds in `rebuilt/`, or stops. Check which ROM it reports.
+- `gaia-analysis` runs from `dist/` too: build it after a change.
+- In repositories with their own copy of the tools, `blocks` without `--env-file-if-exists=.env.local` has no `ROM_PATH`. It then uses a ROM it finds in `rebuilt/`, or stops. Check which ROM it reports.
 - The rebuild reads `extracted/`. After a database change, extract first.
 - `blocks.json` must not be rewritten by a generic JSON writer: it has a compact format, and the diff becomes unreadable. Use `npm run blocks`.

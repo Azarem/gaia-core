@@ -2,24 +2,28 @@
 
 ## 1. Copy the newest well-formed baserom
 
-Copy tools, not data. State on 2026-12-21:
+Copy the frame, not the data. State on 2026-12-22:
 
 | Repository | Mapping | Good source for |
 |---|---|---|
-| `gaia-blazer-baserom` | LoROM | `src/` tools, folder layout, notes |
+| `gaia-terranigma-baserom` | HiROM | **Start here.** Uses `@gaialabs/analysis`: `gaia.config.ts`, a small `src/`, `AGENTS.md`, two regions |
+| `gaia-blazer-baserom` | LoROM | The [byte-exact test](04-workflow-and-gates.md#byte-exact-test), folder layout, notes |
 | `gaia-brainlord-baserom` | HiROM | `.cursor/rules`, `scripts/analysis/`, US and JP in one repository |
-| `gaia-rs1-baserom` | LoROM | extended `blocks` tool, `boot-shot.mjs`, `play-probe.mjs` |
+| `gaia-rs1-baserom` | LoROM | `boot-shot.mjs`, `play-probe.mjs` |
 
-The tools in Blazer and Brain Lord are nearly identical. The RS1 `blocks-edit.ts` and `blocks-verify.ts` have more operations but a more tolerant verifier; read [13](13-core-changes-and-regression.md#verification-tools) before you copy them. Blazer, Robotrek and RS1 have no `.cursor/` folder, so take the rules from Brain Lord and change the project name and paths in them.
+The mapping tools (`audit`, `names`, `merge`, `blocks`) come from the package `@gaialabs/analysis`. **Do not copy tool files into a new repository.** Blazer, Brain Lord, Illusion of Gaia and RS1 still run older copies in their own `src/`; [02](02-migration.md#moving-to-gaialabsanalysis) says how to replace them.
+
+Scripts written for one game are collected in `gaia-analysis/games/<name>/scripts/`.
 
 ```
 my-game-baserom/
-├── .cursor/rules/         agent rules
+├── AGENTS.md              agent rules
+├── gaia.config.ts         settings of the mapping tools
 ├── .env.local             ROM_PATH=... (ignored by git)
 ├── us/ and/or jp/         the database, see the README
 ├── notes/                 blockNotes/, partNotes/, comments/ (bankNN.json)
 ├── baserom/               patches applied on rebuild
-├── src/                   index.ts, names.ts and the tools
+├── src/                   index.ts, names.ts
 ├── scripts/analysis/      read-only analysis (Node)
 ├── scripts/import/        generators that write specs (Node)
 ├── docs/                  code/, walkthrough/
@@ -29,9 +33,30 @@ my-game-baserom/
 └── tsconfig.json
 ```
 
-Files of `src/`: `index.ts`, `names.ts`, `merge.ts`, `merge-check.ts`, `names-merge.ts`, `notes-common.ts`, `transform-guard.ts`, `extract-state.ts`, `asm-index.ts`, `audit.ts`, `blocks-edit.ts`, `blocks-verify.ts`.
+Files of `src/`: `index.ts` (loads the database; `extract`, `rebuild`, `test`) and `names.ts`, plus `names-jp.ts` for a second region. `version.ts` is generated. The extraction marker (`extractWithSweep`, `assertExtractComplete`, `readExtractState`) comes from core.
 
-**Choose the region folder on purpose.** `us/` for a US ROM, `jp/` for a Japanese one. The tools name the folder in paths, imports and messages. Search `src/` for the old name after copying, and also for the old game's title and ROM file name.
+`gaia.config.ts` tells the tools about the regions:
+
+```ts
+import * as core from '@gaialabs/core';
+import { defineProject } from '@gaialabs/analysis';
+
+export default defineProject({
+    core,
+    defaultRegion: 'us',
+    regions: {
+        us: {
+            db: 'us',
+            rom: { env: 'ROM_PATH', fallback: 'rebuilt/Game (USA).sfc' },
+            load: async () => (await import('./src/index.ts')).db,
+        },
+    },
+});
+```
+
+A region that is not the default uses `extracted-<region>`, `notes-<region>`, `baserom-<region>` and `src/names-<region>.ts`, unless its entry says otherwise.
+
+**Choose the region folder on purpose.** `us/` for a US ROM, `jp/` for a Japanese one. Set it as `db` in `gaia.config.ts`. Search the copied files for the old name, and also for the old game's title and ROM file name.
 
 **Do not carry over the other game's data.** Brain Lord began with Illusion of Gaia values in `config.json`: wrong vectors, wrong country, and a sound block that extracted 60 bogus `.sfx` files. Its `jp/groups.json` was 206 KB of the other game. Start these files as `{}` and fill them:
 
@@ -61,7 +86,8 @@ New-Item -ItemType Junction -Path node_modules\@gaialabs\core -Target ..\gaia-co
 
 - `npm install` can replace the link with the published version. Check which one is active: `node -p "fs.realpathSync('node_modules/@gaialabs/core')"`.
 - A change in `gaia-core/src` has no effect until `npm run build` in gaia-core. That affects every linked baserom at once.
-- `package.json` names the published version for other users. Because of the link it may differ from what runs: Brain Lord and RS1 said `1.0.10` while running 1.0.11.
+- `package.json` names the published version for other users. Because of the link it may differ from what runs, so update it with every core release.
+- `@gaialabs/analysis` is a development dependency, `"file:../gaia-analysis"` in the workspace. It also runs from its `dist/`: build it after a change. Its peer dependency names the oldest core it works with.
 
 ## 3. ROM paths
 
@@ -82,13 +108,14 @@ Use a ROM without a 512-byte copier header: core has no handling for one, and ev
 "extract": "node --env-file-if-exists=.env.local src/index.ts extract",
 "extract:lt": "node --env-file-if-exists=.env.local src/index.ts extract --linetracking",
 "rebuild": "node src/index.ts rebuild",
-"merge": "node src/index.ts merge",
-"names": "node src/index.ts names",
-"audit": "node src/index.ts audit",
-"blocks": "node --env-file-if-exists=.env.local src/index.ts blocks"
+"test": "node --env-file-if-exists=.env.local src/index.ts test",
+"merge": "gaia-analysis merge",
+"names": "gaia-analysis names",
+"audit": "gaia-analysis audit",
+"blocks": "gaia-analysis blocks"
 ```
 
-`blocks` extracts the ROM to verify itself, so it needs `ROM_PATH` too. For a second region add `extract-jp`, `extract-jp:lt` and `rebuild-jp`, and check that `rebuild-jp` really calls the JP rebuild: in two repositories it once called the US one.
+`test` is the [byte-exact test](04-workflow-and-gates.md#byte-exact-test); every repository needs one. `gaia-analysis` reads `.env.local` itself. With a hand-made link there is no `gaia-analysis` command: use `node node_modules/@gaialabs/analysis/dist/cli.mjs`. For a second region add `extract-jp`, `extract-jp:lt` and `rebuild-jp`, and check that `rebuild-jp` really calls the JP rebuild: in two repositories it once called the US one, and Robotrek's still does.
 
 `rebuild` should print the SHA-1, size and checksum, and write `rebuilt/layout.json`. The Brain Lord `src/index.ts` does.
 
@@ -146,6 +173,7 @@ All fields are described in [12](12-header-and-checksum.md).
 - [ ] `.env.local`, `extracted/`, `rebuilt/`, `artifacts/` ignored by git
 - [ ] The linked core is the one you expect, and it is built
 - [ ] `config.json` matches the header script
+- [ ] `npm test` exists and passes for every region
 - [ ] `extract:lt`, `rebuild`, `names -- --check` and `audit` run. `merge -- --check` works once some code is mapped, because it needs address tags
 - [ ] Baseline gate passed
 - [ ] `docs/walkthrough/` started, see [05](05-research-and-walkthrough.md)

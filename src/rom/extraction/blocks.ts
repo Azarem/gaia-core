@@ -891,8 +891,9 @@ export class BlockReader {
         break;
       case 'MVN': case 'MVP': r.A = r.X = r.Y = r.XD = r.YD = undefined; break;
       case 'JSR': case 'JSL':
-        // the routine called may change any register; the stack is balanced when it returns
-        r.A = r.X = r.Y = r.XD = r.YD = undefined; break;
+        // the routine called may change A and the values in X and Y; it keeps X and Y at the slot they point at (the slot
+        // of an object stays in X across its calls), and the stack is balanced when it returns
+        r.A = r.X = r.Y = undefined; break;
       case 'BCC': case 'BCS': case 'BEQ': case 'BNE': case 'BMI': case 'BPL': case 'BVC': case 'BVS':
       case 'BRA': case 'BRL': case 'JMP':
         if (target !== undefined && target >= here) {

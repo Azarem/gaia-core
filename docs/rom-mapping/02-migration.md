@@ -25,14 +25,26 @@ For a baserom that last worked with an older core. Finish the migration before y
 | Extraction | `.extract-state.json` marker and removal of stale files | Old files stay in `extracted/` |
 | `rebuildAllContent` | Returns `masterLookup`, `files`, `header`, `romData`. Print the SHA-1, write `layout.json` | Result ignored |
 | CLI | `merge`, `names`, `audit`, `blocks`, `--flag` and `--key=value` | `extract` and `rebuild` only |
-| Tools in `src/` | See [01](01-project-setup.md#1-copy-the-newest-well-formed-baserom). They read `memoryMode`, so they work for both mappings | None |
-| Rules | `.cursor/rules` | None |
+| Mapping tools | `@gaialabs/analysis` and `gaia.config.ts`, see [below](#moving-to-gaialabsanalysis) | None, or copies in `src/` |
+| Byte-exact test | `npm test`, see [04](04-workflow-and-gates.md#byte-exact-test) | None |
+| Rules | `AGENTS.md` | None, or `.cursor/rules` |
 | `package.json` | Own name, the scripts of 01, no unused packages | Name and scripts of the source project |
 | `parts.json`, `scenes.json`, `fixups.json` | Not read by core | Delete if nothing imports them. Look inside first, and ask if they hold unique data |
 | Second region | Its own `config`, `copdef`, `mnemonics`, `fileTypes`, `groups` | Imports the first region's files, or stale copies |
 | ROM path | `.env.local` | Command line |
 
 The `name` and `type` keys of `overrides.json` are deprecated, but the code still reads them. Move them. Until you have, they can override what you write in `names` or `types`.
+
+## Moving to @gaialabs/analysis
+
+For a repository that has its own copies of the tools. `gaia-terranigma-baserom` is the example.
+
+1. Record the SHA-1 and the output of `audit`, `merge -- --check` and `names -- --check`.
+2. Compare the tools in `src/` with the package. Stop and tell User if the repository has a feature that the package lacks (Illusion of Gaia has its own `flags` and `export`; those stay).
+3. Add the development dependency and `gaia.config.ts`, and change the four scripts, see [01](01-project-setup.md#4-packagejson-scripts). RS1's tolerant comparison is the setting `blocks.tolerantReferences`.
+4. Import `extractWithSweep`, `assertExtractComplete` and `readExtractState` from `@gaialabs/core`.
+5. Run the four commands again. The results must be the same.
+6. Remove the old tool files and their cases in `src/index.ts`.
 
 ## If the old typing does not rebuild
 
@@ -49,6 +61,7 @@ Causes seen in Brain Lord: a part that crossed a 32 KB page, a string type that 
 - [ ] `extract` and `extract:lt` finish, and stale files are gone
 - [ ] `rebuild` finishes with 0 undefined references, and the SHA-1 is the same in plain and tagged mode
 - [ ] The [baseline gate](04-workflow-and-gates.md#baseline-gate) passes. Brain Lord's migration checked only the SHA, and that baseline later turned out to be mostly zeros
+- [ ] `npm test` passes, or the reason why it cannot yet is written down
 - [ ] `names -- --check`, `audit`, and `merge -- --check` (needs mapped code)
 - [ ] The second region also extracts and rebuilds, or its failure is written down as an open issue
 - [ ] `tsc --noEmit`: error TS5097 about `.ts` import extensions is known and harmless; anything else is not

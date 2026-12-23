@@ -2,11 +2,13 @@
 
 > Part of the [ROM mapping guide](rom-mapping/README.md). For a short overview of which tool to use when, see [14 Naming, notes, docs](rom-mapping/14-naming-notes-docs.md). Examples here use the `db-us/` folder of Illusion of Gaia; newer baseroms use `us/` or `jp/`.
 
-> **Process rule: only two scripts change notes and names, and agents never write their own.**
+> **The tools are now a package.** `merge`, `names`, `audit` and `blocks` are commands of `@gaialabs/analysis` (repository `gaia-analysis`), set up with `gaia.config.ts` ([01 Project setup](rom-mapping/01-project-setup.md)). Its `AGENTS.md` is the reference for rules and spec formats and wins where this page differs. Some baseroms still run older copies in their own `src/`.
+
+> **Process rule: only these scripts change notes and names, and agents never write their own.**
 > - Notes and comments: `npm run merge -- <spec.json>` ([Notes Merge](#implemented-notes-merge-npm-run-merge)).
 > - Names (`db-us/names/bankNN.json`): `npm run names -- <spec.json>` ([Names Merge](#implemented-names-merge-npm-run-names)).
 >
-> The `ingest` and `annotate` commands were **removed** (they read the extracted `.asm` back into `notes/`, so a stale or line-tracked extract silently overwrote or duplicated notes). Do not recreate them. If `merge` or `names` lacks a feature, extend it in `src/` and document it here; do not write a throwaway `.py`/`.mjs`/`.sh` script.
+> The `ingest` and `annotate` commands were **removed** (they read the extracted `.asm` back into `notes/`, so a stale or line-tracked extract silently overwrote or duplicated notes). Do not recreate them. If `merge` or `names` lacks a feature, describe the missing feature to User (the tools live in `gaia-analysis`); do not write a throwaway `.py`/`.mjs`/`.sh` script.
 
 The GaiaLabs engine provides a three-tier annotation system for documenting disassembled ROM code. Annotations are stored as JSON files in a `notes/` directory at the **baserom project root** and are **inserted into the extracted `.asm` files during extraction**. They are not embedded in the ROM itself — they are a documentation layer that lives alongside the database files (`blocks.json`, `overrides.json`, `names/bankNN.json`).
 
@@ -413,7 +415,7 @@ const bankNames: Record<string, string>[] = [bank00, bank01 /* , ... */];
 export const names: Record<string, string> = Object.assign({}, ...bankNames);
 ```
 
-`src/index.ts` imports `names` from `./names.ts` and passes it as `names` in the `DbGameRomModule`. The engine (`DbRootUtils.fromGameModule()`) only ever sees the merged dictionary, so **it does not know or care about the split** — the same engine works with a single `names.json` (Robotrek still uses one) or a per-bank directory.
+`src/index.ts` imports `names` from `./names.ts` and passes it as `names` in the `DbGameRomModule`. The engine (`DbRootUtils.fromGameModule()`) only ever sees the merged dictionary, so **it does not know or care about the split** — the same engine works with a single `names.json` or a per-bank directory.
 
 The bank-detection helpers shared with `merge` also read `db-us/names/*.json` directly (every file in the directory) to build its name → bank fallback for bank detection, and `db-us/blocks.json` + `db-us/files.json` to build the primary block-name → bank lookup (`loadDbBankLookup`).
 
@@ -1189,7 +1191,7 @@ Key order and formatting (sorted keys, 4-space indent) are done by the save help
 - Names (`db-us/names/bankNN.json`), `blocks.json`, `overrides.json`, `transforms.json` and code changes are outside its scope. Rename a label with [`npm run names`](#implemented-names-merge-npm-run-names) (it also moves the part-note key), re-run `extract:lt`, then merge any further notes for the new name.
 - **Transforms that match across labels (adjacency hazard).** A `transforms.json` regex that spans two labels (for example `diary_menu_window_dma`, which needs `diary_band_empty` and `diary_band_slot1` back to back) only matches while nothing sits between them. A part note or comment on either label puts a comment line between them, the regex stops matching, and the ROM bytes change (the rebuild CRC gate fails). Do not annotate between such labels; put the text in the block note. Prefer rules that match one label or one instruction sequence. `merge` now refuses a part note on such a label (the [transform guard](#transform-guard)). After a merge run `npm run rebuild` and compare `artifacts/crc.json` with the baseline.
 
-**Availability:** implemented in `gaia-iog-baserom` (`src/merge.ts`, `src/merge-check.ts`, `src/transform-guard.ts`). They import shared helpers from `src/notes-common.ts` (bank detection, JSON load/save, spec types and note normalisation) and `src/extract-state.ts` (the extraction marker), so copy those files and the `merge` case in `src/index.ts` to another baserom repo to use it there. Tests: `npm test` (`test/*.test.ts`, fixture project `test/fixtures/mini`).
+**Availability:** in `@gaialabs/analysis` (`src/notes/merge.ts`, `merge-check.ts`, `transform-guard.ts`; tests in `test/`). Do not copy the files into a baserom.
 
 ### Notes check and prune (`merge --check`, `merge --prune`)
 
@@ -1390,7 +1392,7 @@ A block or part that has the **same name** in `blocks.json` / `files.json` needs
 - **Derived `_value` labels:** the `Extract(n)` post-process of `scene_actors` cuts the title out of each record and names it `<record label>_value` (and the copied pointer table `<table>_extract_table`). These labels have no address of their own, so they cannot be named; they follow their record. Renaming a record label `R` to `S` therefore also rewrites every reference to `R_value` into `S_value` (notes keys, db files, patches, docs and modules), and the extractor emits the new name.
 - **Limitation:** it cannot delete a names entry or turn a name back into an auto label. That is a deliberate manual change; ask the user.
 
-**Availability:** implemented in `gaia-iog-baserom` (`src/names-merge.ts`, shared helpers in `src/notes-common.ts`, wired as the `names` case in `src/index.ts`). It does not depend on engine internals. Robotrek uses a single `names.json`, so it would need the bank-file logic replaced there.
+**Availability:** in `@gaialabs/analysis` (`src/notes/names.ts`). It needs names split into bank files (`names/bankNN.json`).
 
 ### Implemented: Audit Report (`npm run audit`)
 
@@ -1419,7 +1421,7 @@ The reference matrix has three levels: **group -> group** (rows reference column
 
 **Findings** (printed at the end; every one is a consistency problem to read, none is fatal): blocks of `blocks.json` without an extracted file; extracted files without a block; labels defined twice; `block.label` qualifiers whose block does not define the label; dangling `?INCLUDE`; cross-file references without a matching `?INCLUDE` (closure gaps); lines in column 0 that are not labels or directives; and **2-byte references that target a movable block** (the packer chooses that block's bank, so a `&`/`$&` reference from another bank is a bank-base hazard).
 
-**Availability:** implemented in `gaia-blazer-baserom` (`src/audit.ts`, parser in `src/asm-index.ts`, wired as the `audit` case in `src/index.ts`). The parser reads only the extracted `.asm`, so it ports to another baserom by copying the two files and the `package.json` script; the group, scene and movable data come from `us/blocks.json` (Blazer layout: group -> block -> `{ movable, order, scene, parts }`).
+**Availability:** in `@gaialabs/analysis` (`src/audit/audit.ts`, parser in `src/lib/asm-index.ts`). The group, scene and movable data come from `blocks.json` of the region.
 
 ### Implemented: Blocks Merge (`npm run blocks`)
 
@@ -1472,7 +1474,7 @@ The packer places files per bank, largest first, so **a regroup normally changes
 
 **Files touched:** `us/blocks.json` (rewritten in the project format: 4-space indent, one line per part, block properties before `parts`; the tool warns if the current file is not already in that format), `us/transforms.json` (only when a rule list moves), `notes/blockNotes/bankNN.json` (key moves with the block, into the bank of its lowest part start), and the text files listed above.
 
-**Availability:** implemented in `gaia-blazer-baserom` (`src/blocks-edit.ts`, `src/blocks-verify.ts`, shared parser `src/asm-index.ts`, wired as the `blocks` case in `src/index.ts`). The verification calls `DbRootUtils.extractAllContent` / `rebuildAllContent` from `@gaialabs/core` in-process.
+**Availability:** in `@gaialabs/analysis` (`src/blocks/blocks-edit.ts`, `blocks-verify.ts`), which also has `join-parts`, `type`, `to-file` and `file-tail`; see its `AGENTS.md`. The verification calls `DbRootUtils.extractAllContent` / `rebuildAllContent` from `@gaialabs/core` in-process.
 
 ### Future Improvement: Part Note Templates
 

@@ -1,6 +1,6 @@
 # 14 Naming, notes, docs
 
-Formats and options of all tools: [notes-and-comments.md](../notes-and-comments.md). This page says what to use when.
+The tools are the commands of `@gaialabs/analysis`. Formats and options: its `AGENTS.md`, or `npx gaia-analysis help <command>`; background in [notes-and-comments.md](../notes-and-comments.md). This page says what to use when.
 
 | Change | Tool |
 |---|---|
@@ -9,7 +9,7 @@ Formats and options of all tools: [notes-and-comments.md](../notes-and-comments.
 | Blocks: merge, move, split, rename, set | `npm run blocks -- <spec.json>` |
 | Coverage and references, read-only | `npm run audit` |
 
-Every tool has `--dry-run`. Put the specs in `plans/mapping/specs/`, named by phase, and keep them: they show where a name came from, and they can be replayed. Large specs are written by a generator in `scripts/import/`.
+The three that write have `--dry-run`. For another region add `--region=<name>`, also to `--check`. Put the specs in `plans/mapping/specs/`, named by phase, and keep them: they show where a name came from, and they can be replayed. Large specs are written by a generator in `scripts/import/`.
 
 Copy the `address` and the old label from an `extract:lt` file. Never calculate them.
 
