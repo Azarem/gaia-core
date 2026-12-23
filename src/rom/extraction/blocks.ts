@@ -23,6 +23,12 @@ import {
   Byte,
 } from '../../types';
 import type { StringWrapper } from '../../types';
+
+/** Constants known in A, X and Y, the width in bytes of A (M) and of X/Y (XW), and the offset of X/Y from the base of a slot (XD, YD) */
+interface DirectRegs { A?: number; X?: number; Y?: number; M?: number; XW?: number; XD?: number; YD?: number }
+/** A push: the value when known, its size in bytes (undefined: not known), and the slot offset of a pushed X or Y */
+interface DirectStackEntry { value?: number; size?: number; slot?: number }
+interface DirectState { direct?: number; regs: DirectRegs; stack: DirectStackEntry[] }
 import type { DbRoot } from '../../database';
 import { ChunkFile, ChunkFileUtils } from '../../types/files';
 import { indexOfAny } from '../../utils';
@@ -61,9 +67,13 @@ export class BlockReader {
   /** D register in the routine being read; undefined: not known, or direct page names are off for the part */
   public _direct?: number;
   /** What the routine pushed: the value when known, and its size in bytes (undefined: not known) */
-  private _directStack: { value?: number; size?: number }[] = [];
-  /** Constants known in A, X and Y, and the width in bytes of A (M) and of X/Y (XW) */
-  private _regs: { A?: number; X?: number; Y?: number; M?: number; XW?: number } = {};
+  private _directStack: DirectStackEntry[] = [];
+  /** State carried by forward branches to their target (file offset) */
+  private _directPending = new Map<number, DirectState>();
+  /** The instruction before ended the flow (BRA, JMP, RTS...): only branches reach the next one */
+  private _directFlowEnds = false;
+  /** What `trackDirect` knows of A, X and Y (see DirectRegs) */
+  private _regs: DirectRegs = {};
   
   // ChunkFile Processing State
   public _currentChunk: ChunkFile | null = null;
@@ -716,12 +726,64 @@ export class BlockReader {
 
   /**
    * Starts a routine: D is the value set for the part (config.directPage, or `direct` of the block or part).
-   * A, X and Y are not known, and the stack is empty.
+   * A, X and Y are not known, X and Y hold the base of a slot (offset 0, see `indexBase`), and the stack is empty.
    */
   public resetDirect(): void {
     this._direct = this._currentAsmBlock?.direct;
     this._directStack = [];
-    this._regs = {};
+    this._regs = { XD: 0, YD: 0 };
+    this._directPending = new Map();
+    this._directFlowEnds = false;
+  }
+
+  /** The state that `trackDirect` follows, copied (for a branch target). */
+  private directState(): DirectState {
+    return { direct: this._direct, regs: { ...this._regs }, stack: this._directStack.map(e => ({ ...e })) };
+  }
+
+  /**
+   * Called before each instruction is read. Where a forward branch or jump of the routine lands, the state it carried is
+   * merged with the state of the instruction before (a value that differs becomes unknown); after `BRA`, `JMP`, `RTS` and the
+   * like, only the branches reach the instruction, so their state is taken; with none, the instruction is reached from
+   * elsewhere and starts like a routine (D of the part, A, X and Y not known, X and Y at the base of a slot).
+   */
+  public enterInstruction(position: number): void {
+    if (this._currentAsmBlock?.direct === undefined) return;
+    const pending = this._directPending.get(position);
+    this._directPending.delete(position);
+    if (this._directFlowEnds) {
+      this._directFlowEnds = false;
+      if (pending) { this._direct = pending.direct; this._regs = pending.regs; this._directStack = pending.stack; }
+      else {
+        // reached from elsewhere (a call or a jump table): it starts like a routine, keeping only the widths
+        this._direct = this._currentAsmBlock.direct;
+        this._directStack = [];
+        this._regs = { M: this._regs.M, XW: this._regs.XW, XD: 0, YD: 0 };
+      }
+      return;
+    }
+    if (pending) this.mergeDirect(pending);
+  }
+
+  private mergeDirect(other: DirectState): void {
+    if (this._direct !== other.direct) this._direct = undefined;
+    const r = this._regs as Record<string, number | undefined>, o = other.regs as Record<string, number | undefined>;
+    for (const k of new Set([...Object.keys(r), ...Object.keys(o)])) if (r[k] !== o[k]) r[k] = undefined;
+    const same = this._directStack.length === other.stack.length && this._directStack.every((e, i) => JSON.stringify(e) === JSON.stringify(other.stack[i]));
+    if (!same) this._directStack = [];
+  }
+
+  /**
+   * What an indexed operand below `$100` reads through X (or Y): `exact` when the register holds a known constant (the
+   * operand is then the address constant + nn), otherwise `slot`: the offset of the register from the base of the slot
+   * it was loaded with (`INX`, `INY` move it). Undefined when neither is known (after a loop that moves it).
+   */
+  public indexBase(byY: boolean): { exact?: number; slot?: number } | undefined {
+    const r = this._regs;
+    const value = byY ? r.Y : r.X, slot = byY ? r.YD : r.XD;
+    if (value !== undefined) return { exact: value };
+    if (slot !== undefined) return { slot };
+    return undefined;
   }
 
   /**
@@ -729,6 +791,9 @@ export class BlockReader {
    * the transfers between them, `TDC`), and the stack keeps what is pushed (`PHA`, `PHX`, `PHY`, `PEA`, `PHD`, and the
    * one-byte `PHB`, `PHK`, `PHP`), so `TCD` and `PLD` give D its new value: `LDX #imm`, `PHX`, `PLD` as well as
    * `LDA #imm`, `TCD` or `PHD` ... `PLD`. The width of a push comes from `REP`/`SEP` or from the last immediate load.
+   * X and Y also keep their offset from the base of a slot: a load of an unknown value (`LDX $1C`, `TAX` after `ADC`) is
+   * taken as the base of a slot (offset 0), `INX`/`DEX` move it, a pull gives back the offset pushed. A branch back (a loop)
+   * makes A, X, Y and their offsets unknown, and branches forward carry the state to their target (`enterInstruction`).
    * Anything else that writes a register makes it unknown; a pull that does not match the push makes D unknown.
    * Only for parts with direct page names.
    */
@@ -744,28 +809,55 @@ export class BlockReader {
         r[reg] = reg === 'A' && r.A !== undefined ? (r.A & 0xff00) | imm.value : reg === 'A' ? undefined : imm.value;
       } else r[reg] = undefined;
     };
-    const push = (value: number | undefined, size: number | undefined) => this._directStack.push({ value, size });
+    // X or Y loaded: a constant is exact; an unknown value is the base of a slot; a label (a pointer to a table) is neither
+    const loadIndex = (reg: 'X' | 'Y') => {
+      load(reg, 'XW');
+      const d = reg === 'X' ? 'XD' : 'YD';
+      r[d] = r[reg] !== undefined || mode === 'Immediate' ? undefined : 0;
+    };
+    const copy = (to: 'X' | 'Y', from: 'A' | 'X' | 'Y') => {
+      r[to] = r[from];
+      const d = to === 'X' ? 'XD' : 'YD';
+      r[d] = from === 'A' ? (r.A === undefined ? 0 : undefined) : r[from === 'X' ? 'XD' : 'YD'];
+    };
+    const step = (reg: 'X' | 'Y', by: number) => {
+      const v = r[reg], d = reg === 'X' ? 'XD' : 'YD', dv = r[d];
+      r[reg] = v === undefined ? undefined : (v + by) & (r.XW === 1 ? 0xff : 0xffff);
+      r[d] = dv === undefined ? undefined : dv + by;
+    };
+    const push = (value: number | undefined, size: number | undefined, slot?: number) => this._directStack.push({ value, size, slot });
     const pushReg = (reg: 'A' | 'X' | 'Y', width: 'M' | 'XW') => {
       const size = r[width], value = r[reg];
-      push(value === undefined ? undefined : size === 1 ? value & 0xff : value, size);
+      push(value === undefined ? undefined : size === 1 ? value & 0xff : value, size, reg === 'X' ? r.XD : reg === 'Y' ? r.YD : undefined);
     };
-    const pull = (size: number | undefined): number | undefined => {
+    const pullEntry = (size: number | undefined) => {
       const top = this._directStack.pop();
-      if (!top || top.size === undefined || size === undefined) return undefined;
-      if (top.size === size) return top.value;
+      if (!top || top.size === undefined || size === undefined) return top && top.size === size ? top : undefined;
+      if (top.size === size) return top;
       this._directStack = [];  // the pushes and pulls no longer line up
       return undefined;
     };
+    const pull = (size: number | undefined): number | undefined => {
+      const top = pullEntry(size);
+      return top && top.size !== undefined ? top.value : undefined;
+    };
+    const pullIndex = (reg: 'X' | 'Y') => {
+      const top = pullEntry(r.XW);
+      r[reg] = top && top.size !== undefined ? top.value : undefined;
+      r[reg === 'X' ? 'XD' : 'YD'] = top ? top.slot : undefined;
+    };
+    const target = operands[0] instanceof LocationWrapper ? operands[0].location : undefined;
+    const here = this._romDataReader.position;
     switch (mnem) {
       case 'LDA': load('A', 'M'); break;
-      case 'LDX': load('X', 'XW'); break;
-      case 'LDY': load('Y', 'XW'); break;
-      case 'TAX': r.X = r.A; break;
-      case 'TAY': r.Y = r.A; break;
+      case 'LDX': loadIndex('X'); break;
+      case 'LDY': loadIndex('Y'); break;
+      case 'TAX': copy('X', 'A'); break;
+      case 'TAY': copy('Y', 'A'); break;
       case 'TXA': r.A = r.X; break;
       case 'TYA': r.A = r.Y; break;
-      case 'TXY': r.Y = r.X; break;
-      case 'TYX': r.X = r.Y; break;
+      case 'TXY': copy('Y', 'X'); break;
+      case 'TYX': copy('X', 'Y'); break;
       case 'TDC': r.A = this._direct; break;
       case 'TCD': this._direct = r.A; break;
       case 'REP': case 'SEP':
@@ -784,20 +876,38 @@ export class BlockReader {
       case 'PHB': case 'PHK': case 'PHP': push(undefined, 1); break;
       case 'PLD': this._direct = pull(2); break;
       case 'PLA': r.A = pull(r.M); break;
-      case 'PLX': r.X = pull(r.XW); break;
-      case 'PLY': r.Y = pull(r.XW); break;
+      case 'PLX': pullIndex('X'); break;
+      case 'PLY': pullIndex('Y'); break;
       case 'PLB': case 'PLP': pull(1); break;
-      case 'INX': case 'DEX': case 'TSX': r.X = undefined; break;
-      case 'INY': case 'DEY': r.Y = undefined; break;
+      case 'INX': step('X', 1); break;
+      case 'DEX': step('X', -1); break;
+      case 'INY': step('Y', 1); break;
+      case 'DEY': step('Y', -1); break;
+      case 'TSX': r.X = r.XD = undefined; break;
       case 'ADC': case 'SBC': case 'AND': case 'ORA': case 'EOR': case 'XBA': case 'TSC':
         r.A = undefined; break;
       case 'ASL': case 'LSR': case 'ROL': case 'ROR': case 'INC': case 'DEC':
         if (mode === 'Accumulator') r.A = undefined;
         break;
-      case 'MVN': case 'MVP': r.A = r.X = r.Y = undefined; break;
+      case 'MVN': case 'MVP': r.A = r.X = r.Y = r.XD = r.YD = undefined; break;
       case 'JSR': case 'JSL':
         // the routine called may change any register; the stack is balanced when it returns
-        r.A = r.X = r.Y = undefined; break;
+        r.A = r.X = r.Y = r.XD = r.YD = undefined; break;
+      case 'BCC': case 'BCS': case 'BEQ': case 'BNE': case 'BMI': case 'BPL': case 'BVC': case 'BVS':
+      case 'BRA': case 'BRL': case 'JMP':
+        if (target !== undefined && target >= here) {
+          // forward: the target starts with this state, merged with any other way in
+          const pending = this._directPending.get(target);
+          if (pending) { const save = this.directState(); this.mergeDirect(pending); this._directPending.set(target, this.directState()); this._direct = save.direct; this._regs = save.regs; this._directStack = save.stack; }
+          else this._directPending.set(target, this.directState());
+        } else if (target !== undefined) {
+          // back: a loop, whose turns change the registers
+          r.A = r.X = r.Y = r.XD = r.YD = undefined;
+        }
+        if (mnem === 'BRA' || mnem === 'BRL' || mnem === 'JMP') this._directFlowEnds = true;
+        break;
+      case 'JML': case 'RTS': case 'RTL': case 'RTI':
+        this._directFlowEnds = true; break;
     }
   }
 

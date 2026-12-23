@@ -198,8 +198,10 @@ export class AddressingModeHandler {
 
   /**
    * An indexed operand below `$100` (`$0024, Y`, `$7E0060, X`) reads a field of the slot in the index register. In a
-   * part with direct page names it becomes a FieldAddress: named after the mnemonic at index + offset when the part has
-   * an `index`, otherwise kept as a number (never named after the direct page variable at that address).
+   * part with direct page names it becomes a FieldAddress, named after the mnemonic at: the constant in the register + the
+   * operand, when the register holds one (`LDX #$0300`); otherwise index + the register's offset in the slot (`INY`
+   * moves it) + the operand, when the part has an `index`. Else (or after a loop moved the register) it is kept as a
+   * number, never named after the direct page variable at that address.
    */
   private markField(operands: unknown[], byY: boolean): void {
     const part = this._blockReader._currentAsmBlock;
@@ -207,9 +209,17 @@ export class AddressingModeHandler {
     if (part?.direct === undefined || !(addr instanceof Address) || addr instanceof FieldAddress) return;
     if (addr.offset >= 0x100) return;
     if (!addr.isShort && (addr.bank & 0x7F) !== 0 && addr.bank !== 0x7E) return;
-    const index = byY ? part.indexY ?? part.index : part.index;
-    const field = index !== undefined ? (index + addr.offset) & 0xFFFF : undefined;
+    const field = this.slotAddress(part, byY, addr.offset);
     operands[operands.length - 1] = new FieldAddress(addr.bank, addr.offset, addr.mode, addr.isShort, field);
+  }
+
+  /** The address an indexed operand reads (`offset` + X or Y), when the register's constant or slot is known; see markField. */
+  private slotAddress(part: { index?: number; indexY?: number }, byY: boolean, offset: number): number | undefined {
+    const base = this._blockReader.indexBase(byY);
+    if (base?.exact !== undefined) return (base.exact + offset) & 0xFFFF;
+    const index = byY ? part.indexY ?? part.index : part.index;
+    if (index === undefined || base?.slot === undefined) return undefined;
+    return (index + base.slot + offset) & 0xFFFF;
   }
 
   private handleDirectPageMode(mode: string, operands: unknown[]): void {
@@ -223,9 +233,9 @@ export class AddressingModeHandler {
         operands.push(new DirectByte(value, (direct + value) & 0xFFFF));
         return;
       }
-      const index = mode === 'DirectPageIndexedY' ? part.indexY ?? part.index : part.index;
-      if (index !== undefined) {
-        operands.push(new DirectByte(value, (direct + index + value) & 0xFFFF));
+      const at = this.slotAddress(part, mode === 'DirectPageIndexedY', (direct + value) & 0xFFFF);
+      if (at !== undefined) {
+        operands.push(new DirectByte(value, at));
         return;
       }
     }

@@ -48,6 +48,9 @@ export class AsmReader {
     // Initialize operation context
     const operationContext = this.initializeOperation(code, reg, opStart);
 
+    // Merge the register state that branches carry to this instruction (direct page and slot names)
+    this._blockReader.enterInstruction(opStart);
+
     // Process operands based on the addressing mode
     const operands = this._addressingModeHandler.processAddressingMode(code, operationContext, reg);
     this._blockReader.trackDirect(code.mnem, code.mode, operands);

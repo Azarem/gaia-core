@@ -2,18 +2,27 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AddressingModeHandler, BlockReader, Byte, DirectByte, Word, Address } from '../../dist/index.mjs';
+import { AddressingModeHandler, BlockReader, Byte, DirectByte, Word, Address, LocationWrapper } from '../../dist/index.mjs';
 
 const track = BlockReader.prototype.trackDirect;
 const reset = BlockReader.prototype.resetDirect;
 const resolve = BlockReader.prototype.resolveDirect;
 
 function reader(part) {
-  const r = { _currentAsmBlock: part };
+  const r = Object.assign(Object.create(BlockReader.prototype), { _currentAsmBlock: part, _romDataReader: { position: 0 } });
   reset.call(r);
   return r;
 }
-const run = (r, ops) => { for (const [mnem, mode, operands = []] of ops) track.call(r, mnem, mode, operands); return r._direct; };
+// ops: [mnem, mode, operands, position of the next instruction]; a number alone enters the instruction at that position
+const run = (r, ops) => {
+  for (const op of ops) {
+    if (typeof op === 'number') { r.enterInstruction(op); continue; }
+    const [mnem, mode, operands = [], next] = op;
+    if (next !== undefined) r._romDataReader.position = next;
+    track.call(r, mnem, mode, operands);
+  }
+  return r._direct;
+};
 
 test('D starts at the value set for the part', () => {
   assert.equal(reader({ direct: 0 })._direct, 0);
@@ -46,7 +55,7 @@ test('a part without a value is not followed', () => {
 
 test('the address of an operand: D + nn, indexed only with a slot base', () => {
   const operand = (mode, part, direct, value = 0x21) => {
-    const blockReader = { _currentAsmBlock: part, _direct: direct, _romDataReader: { readByte: () => value } };
+    const blockReader = { _currentAsmBlock: part, _direct: direct, _romDataReader: { readByte: () => value }, indexBase: () => ({ slot: 0 }) };
     const handler = Object.create(AddressingModeHandler.prototype);
     Object.assign(handler, { _blockReader: blockReader, _dataReader: blockReader._romDataReader });
     const operands = [];
@@ -92,7 +101,7 @@ test('indexed absolute and long operands below $100 are fields of the slot', asy
   const { FieldAddress } = await import('../../dist/index.mjs');
   const mark = (part, addr) => {
     const handler = Object.create(AddressingModeHandler.prototype);
-    Object.assign(handler, { _blockReader: { _currentAsmBlock: part } });
+    Object.assign(handler, { _blockReader: { _currentAsmBlock: part, indexBase: () => ({ slot: 0 }) } });
     const operands = [addr];
     handler.markField(operands, byY);
     return operands[0];
@@ -136,8 +145,50 @@ test('a one-byte push or a changed register is not taken for D', () => {
   // 8-bit X pushes one byte
   assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Byte(0x18)]], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
   assert.equal(run(reader({ direct: 0 }), [['PHB', 'Stack'], ['PLD', 'Stack']]), undefined);
-  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['INX', 'Implied'], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
+  // INX on a constant gives the next constant
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['INX', 'Implied'], ['PHX', 'Stack'], ['PLD', 'Stack']]), 0x1801);
+  assert.equal(run(reader({ direct: 0 }), [['LDX', 'Absolute', [new Address(0x81, 0x1c, 'Hi', true)]], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
   assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['JSL', 'AbsoluteLong'], ['PHX', 'Stack'], ['PLD', 'Stack']]), undefined);
   // pushes in between are pulled first
   assert.equal(run(reader({ direct: 0 }), [['LDX', 'Immediate', [new Word(0x1800)]], ['PHX', 'Stack'], ['PHB', 'Stack'], ['PLB', 'Stack'], ['PLD', 'Stack']]), 0x1800);
+});
+
+test('X and Y: a constant, or the offset in a slot', () => {
+  const r = reader({ direct: 0, index: 0 });
+  assert.deepEqual(r.indexBase(false), { slot: 0 });
+  run(r, [['INY', 'Implied'], ['INY', 'Implied']]);
+  assert.deepEqual(r.indexBase(true), { slot: 2 });
+  run(r, [['LDX', 'Immediate', [new Word(0x300)]], ['INX', 'Implied']]);
+  assert.deepEqual(r.indexBase(false), { exact: 0x301 });
+  // an unknown value loaded is the base of a slot; a label (a table) is not
+  run(r, [['LDX', 'DirectPage', [new Byte(0x1c)]]]);
+  assert.deepEqual(r.indexBase(false), { slot: 0 });
+  run(r, [['LDY', 'Immediate', [new LocationWrapper(0x43e9, 0)]]]);
+  assert.equal(r.indexBase(true), undefined);
+  // PHY ... PLY gives the offset back
+  const s = reader({ direct: 0 });
+  run(s, [['PHY', 'Stack'], ['INY', 'Implied'], ['PLY', 'Stack']]);
+  assert.deepEqual(s.indexBase(true), { slot: 0 });
+});
+
+test('a loop makes the registers unknown; a forward branch carries its state to the target', () => {
+  const r = reader({ direct: 0x1200 });
+  // loop: INY at 0x10, BNE back to 0x10 from 0x12
+  run(r, [0x10, ['INY', 'Implied', [], 0x11], 0x11, ['BNE', 'PCRelative', [new LocationWrapper(0x10, 0)], 0x13]]);
+  assert.equal(r.indexBase(true), undefined);
+  assert.equal(r._direct, 0x1200);
+  // BEQ over a PLD that changes D: the two ways in disagree, so D is not known after
+  const s = reader({ direct: 0x1200 });
+  run(s, [['LDX', 'Immediate', [new Word(0x1800)], 0x03], ['PHX', 'Stack', [], 0x04],
+    ['BEQ', 'PCRelative', [new LocationWrapper(0x07, 0)], 0x06], 0x06, ['PLD', 'Stack', [], 0x07], 0x07]);
+  assert.equal(s._direct, undefined);
+  // after BRA only the branches reach the next instruction
+  const t = reader({ direct: 0x1200 });
+  run(t, [['LDX', 'Immediate', [new Word(0x40)], 0x03], ['BEQ', 'PCRelative', [new LocationWrapper(0x08, 0)], 0x05],
+    ['LDX', 'Immediate', [new Word(0x80)], 0x08], ['BRA', 'PCRelative', [new LocationWrapper(0x20, 0)], 0x08], 0x08]);
+  assert.deepEqual(t.indexBase(false), { exact: 0x40 });
+  // after RTS with no branch to it: a new entry, D of the part, X at the base of a slot
+  run(t, [['PLD', 'Stack', [], 0x09], ['RTS', 'Stack', [], 0x0a], 0x0a]);
+  assert.equal(t._direct, 0x1200);
+  assert.deepEqual(t.indexBase(false), { slot: 0 });
 });
