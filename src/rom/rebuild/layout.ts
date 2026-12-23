@@ -372,7 +372,8 @@ export class RomLayout {
         }
       }
 
-      if (newRemain < RomLayout.MIN_ACCEPTED_REMAINING) return true;
+      // Bank-bound assembly is placed in full: it has no other page to go to (a bank filled to the byte, as RS1's bank $18)
+      if (newRemain < RomLayout.MIN_ACCEPTED_REMAINING && !asmMode) return true;
 
       if (this.testDepth(fileIndex + 1, depth + 1, newRemain, asmMode)) return true;
     }
