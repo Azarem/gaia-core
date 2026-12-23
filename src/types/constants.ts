@@ -76,6 +76,8 @@ export class RomProcessingConstants {
   public static readonly LABEL_SPACE_REGEX = /[\[{#`~|:]/;
   public static readonly OBJECT_SPACE_REGEX = /[<\[]/;
   public static readonly ADDRESS_SPACE_REGEX = /[@&^#$%*!]/;
+  /** Byte-of-address prefixes (`#$<label` low byte, `#$>label` high byte). Only in instruction operands: in data, `<` and `>` open and close a struct. */
+  public static readonly BYTE_OF_ADDRESS = ['<', '>'];
   public static readonly COP_SPLIT_REGEX = /[ \t,()[\]$#]/;
   
   // Trim patterns (for start/end of string)
@@ -235,6 +237,8 @@ export class RomProcessingConstants {
           case '&':
             return 2;
           case '^':
+          case '<':
+          case '>':
             return 1;
         }
 

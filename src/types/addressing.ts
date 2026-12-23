@@ -14,7 +14,11 @@ export enum AddressType {
   Relative = 'Relative',
   WRelative = 'WRelative',
   Location = 'Location',
-  OddLocation = 'OddLocation'
+  OddLocation = 'OddLocation',
+  /** `<label`: the low byte of the label's address (an address loaded one byte at a time) */
+  LowByte = 'LowByte',
+  /** `>label`: the high byte of the label's address, bits 8-15 */
+  HighByte = 'HighByte'
 }
 
 /**
@@ -175,6 +179,10 @@ export class Address {
         return AddressType.Location;
       case '!':
         return AddressType.OddLocation;
+      case '<':
+        return AddressType.LowByte;
+      case '>':
+        return AddressType.HighByte;
       default:
         return AddressType.Unknown;
     }
@@ -194,6 +202,10 @@ export class Address {
         return '%';
       case AddressType.OddLocation:
         return '!';
+      case AddressType.LowByte:
+        return '<';
+      case AddressType.HighByte:
+        return '>';
       default:
         return null;
     }

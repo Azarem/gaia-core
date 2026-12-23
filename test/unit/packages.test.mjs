@@ -115,9 +115,9 @@ test('without pinnedLayout each file of a package is placed on its own, and the 
   for (const f of files) await writer.writeFile(f, {});
   const out = writer.outBuffer;
   const [table, a, b, c] = files;
-  // only b runs over the end of a page: it keeps its place; the others go anywhere in the upper half of a bank
-  assert.equal(b.location, 0x4FFE4);
-  for (const f of [table, a, c]) assert.ok(f.location & 0x8000, `${f.name} at ${f.location.toString(16)}`);
+  // b ran over the end of a page; it fits in one, so it is packed like the others: anywhere in the upper half of a bank
+  for (const f of [table, a, b, c]) assert.ok(f.location & 0x8000, `${f.name} at ${f.location.toString(16)}`);
+  assert.equal(dataRanges(b.location, b.size, b.split).length, 1);
   // follow each entry from the table's place, as the loader does (offsets count the upper halves; they may be negative)
   const half = (x) => (x >> 16) * 0x8000 + (x & 0x7FFF), address = (h) => ((h >> 15) << 16) | 0x8000 | (h & 0x7FFF);
   for (const [i, f] of [a, b, c].entries()) {
@@ -127,6 +127,22 @@ test('without pinnedLayout each file of a package is placed on its own, and the 
     assert.equal(start, f.location, f.name);
     assert.deepEqual(dataRanges(start, f.size, f.split).flatMap(([x, y]) => [...out.subarray(x, y)]), [...f.rawData], f.name);
   }
+});
+
+test('without pinnedLayout a crossPage file is packed like any other, and one larger than a page stays inside one bank', () => {
+  const rom = new Uint8Array(0x40000).fill(0xEE);
+  const free = { ...root, config: { ...config, pinnedLayout: false } };
+  const entries = [
+    { name: 'small', start: 0x17000, end: 0x19000, crossPage: true },
+    { name: 'large', start: 0x2C000, end: 0x3A000, crossPage: true },
+    { name: 'other', start: 0x20000, end: 0x24000 },
+  ];
+  const files = entries.map((e) => load(e, rom));
+  new RomLayout(files, free).organize();
+  const [small, large] = files;
+  assert.equal(small.location >> 15, (small.location + small.size - 1) >> 15, 'small fits in one page');
+  assert.equal(large.location >> 16, (large.location + large.size - 1) >> 16, 'large stays in one bank');
+  for (const a of files) for (const b of files) if (a !== b) assert.ok(a.location + a.size <= b.location || b.location + b.size <= a.location, a.name + ' overlaps ' + b.name);
 });
 
 test('errors', async () => {

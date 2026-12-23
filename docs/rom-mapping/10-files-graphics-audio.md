@@ -23,7 +23,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `compressed`, `compression` | Override the type, see [11](11-compression.md) |
 | `struct`, `base` | Override the type |
 | `upper` | Data for the upper half of a bank (HiROM) |
-| `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged |
+| `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
 | `package` | Files that stay together in order, see below |
 | `offsetTable` | This file of a package holds offsets to the others |
@@ -68,7 +68,16 @@ Palette files keep their ROM size. Older cores padded them to 512 bytes.
 | Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
 | `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
 
-Use `true` for mapping and for the [byte-exact test](04-workflow-and-gates.md#byte-exact-test), which sets it in memory. Without it, a file or block marked `crossPage` and a `split` file of a package keep their original location, and every other file of a package is placed on its own (see packages below). A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+Use `true` for mapping and for the [byte-exact test](04-workflow-and-gates.md#byte-exact-test), which sets it in memory. Without it, only a `split` file of a package that is larger than a page keeps its original location, and every other file of a package is placed on its own (see packages below). A `crossPage` file or block is packed like any other: one that fits in a page goes into a page, and one larger than a page (HiROM) is placed whole inside one bank, at the first free place there, since a DMA source or a bank-relative read does not leave its bank. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. With `pinnedLayout`, no file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+
+There is no flag that keeps a file at its place in a free layout, and a file that seems to need one is a sign that something is not mapped yet. The game reaches every piece of data through a number in its code or in its tables, and each of those can be written as a reference that follows the data when it moves:
+
+- An address loaded a byte at a time (a DMA source set with two `LDA #` / `STA`): `#$<label` and `#$>label` (low and high byte) with `#$^label` (bank) ([08](08-references-and-banks.md)).
+- A pointer into the middle of a file (`@file+7000`): the data at that offset is often a file of its own that starts there. Split the file at the pointer.
+- A read that runs on past the end of a file into the next one: check what the reader actually uses. Usually it copies a fixed size and the rest is never shown or read (a room loader that always sends 8 KB of tiles when the set has 4 KB). If the whole read is used, the two pieces are one file.
+- A read that wraps around in its bank (a DMA source does not leave its bank): the same check. A real wrap is a file that must sit at the end of a bank, which no label can express; so far none has turned out to be used.
+
+Keeping such a file in place only hides the missing reference: the free layout then works by accident, until the neighbouring file changes size.
 
 Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
 
@@ -89,7 +98,7 @@ For data that the game finds through a table of offsets, such as the whole sound
 | `size` | Position in the entry of the 16-bit file size |
 | `bigEndian` | Byte order |
 
-Needs HiROM, uncompressed files, and all files in the same half of their banks. With `pinnedLayout` the package stays in order: after a file whose size changed, the next ones follow at even addresses. Without it, each file goes wherever there is room in that half of a bank, and only a `split` file keeps its place; this needs a loader that finds every file through the table (Brain Lord: yes; a loader that reads the files one after another: no). An offset may then be negative. In both cases the table is recalculated. You can replace files but not add any, and other values inside (loop points) are not recalculated. Leave `split` out for data the game reads without a bank change.
+Needs HiROM, uncompressed files, and all files in the same half of their banks. With `pinnedLayout` the package stays in order: after a file whose size changed, the next ones follow at even addresses. Without it, each file goes wherever there is room in that half of a bank (a `split` file that fits in a page then simply does not run on into the next bank), and only a `split` file larger than a page keeps its place; this needs a loader that finds every file through the table (Brain Lord: yes; a loader that reads the files one after another: no). An offset may then be negative. In both cases the table is recalculated. You can replace files but not add any, and other values inside (loop points) are not recalculated. Leave `split` out for data the game reads without a bank change.
 
 ## Sound
 

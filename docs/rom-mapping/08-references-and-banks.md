@@ -13,7 +13,7 @@ A baserom can be edited only if references are labels. A plain number rebuilds t
 | `%label` | 3 | File offset |
 | `!label` | 3 | `OddLocation` |
 
-Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, `LDA #$^table`. `label+N` and `label-N` are hex byte offsets. `label+M` points at the marker `[::]` in a string. `block.label` is only for reading; the rebuild ignores the block name.
+Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, `LDA #$^table`. An address loaded one byte at a time uses `LDA #$<table` (low byte) and `LDA #$>table` (high byte, bits 8-15). `<` and `>` work only in instruction operands: in data they open and close a struct. `label+N` and `label-N` are hex byte offsets. `label+M` points at the marker `[::]` in a string. `block.label` is only for reading; the rebuild ignores the block name.
 
 `$&` never leaves its bank. It is correct only while both ends share one.
 
@@ -27,9 +27,11 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 | `"$C3"` | 2 bytes | Address in bank `$C3` (hex) |
 | `"^0A8000"` | 1 byte | Bank of file offset `0x0A8000` |
 | `"*0A8000"` | 2 bytes | The same, as a word |
+| `"<0A8000"` | 1 byte | Low byte of the address of file offset `0x0A8000` |
+| `">0A8000"` | 1 byte | High byte (bits 8-15) of that address |
 | Any other text, such as `"#$0000"` | | Written as it is |
 
-`^` and `*` need exactly six hex digits, and these are a **file offset**, not a SNES address.
+`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.
 
 A pointer that code builds from two numbers needs two entries:
 
@@ -38,6 +40,17 @@ A pointer that code builds from two numbers needs two entries:
     STA $10
     LDA #$^enemy_table     ; "^03A000"
     STA $12
+```
+
+Written byte by byte (a DMA source, for example), it needs three:
+
+```asm
+    LDA #$<enemy_table     ; "<03A000"
+    STA $A1T4L
+    LDA #$>enemy_table     ; ">03A000"
+    STA $A1T4H
+    LDA #$^enemy_table     ; "^03A000"
+    STA $A1B4
 ```
 
 ### Bank numbers in code

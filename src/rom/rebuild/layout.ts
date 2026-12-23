@@ -181,10 +181,11 @@ export class RomLayout {
    * the pinned ranges, with the same search as organize().
    * File packages go first. One that has grown takes the space after it: what was there is packed elsewhere.
    *
-   * `free` (no pinnedLayout, a project with packages or crossPage files): only what has to run over the end of a page keeps
-   * its original location: a `split` file of a package and a crossPage file. Every other file of a package is packed like any
-   * file, into the half of a bank its package uses; the offset tables are written for the places they get
-   * (updateOffsetTables), so the files of a package need not stay together or in order.
+   * `free` (no pinnedLayout, a project with packages or crossPage files): only a `split` file of a package that is larger
+   * than a page keeps its original location. Every other file of a package is packed like any file, into the half of a bank its package uses;
+   * the offset tables are written for the places they get (updateOffsetTables), so the files of a package need not stay
+   * together or in order. A crossPage file is packed like any other: one that fits in a page goes into a page, a larger
+   * one (HiROM) is placed whole inside one bank first, since a DMA source or a bank-relative read does not leave its bank.
    */
   private organizePinned(free: boolean): number {
     const PAGE = RomProcessingConstants.PAGE_SIZE;
@@ -214,8 +215,10 @@ export class RomLayout {
       if (this.config.memoryMode === MemoryMapMode.Lo) throw new Error(`Package ${name}: file packages are for HiROM`);
       if (free) {
         for (const f of files) {
+          // one that fits in a page is packed into the half of a bank its package uses; a split file then simply does
+          // not run on into the next bank
+          if (f.size <= PAGE) { f.upper = (f.originalLocation! & PAGE) !== 0; continue; }
           const ranges = dataRanges(f.originalLocation!, f.size, f.split);
-          if (ranges.length === 1 && (ranges[0][0] >> 15) === ((ranges[0][1] - 1) >> 15)) { f.upper = (f.originalLocation! & PAGE) !== 0; continue; }
           if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
             throw new Error(`Package ${name}: no room for ${f.name} at ${f.originalLocation!.toString(16).toUpperCase().padStart(6, '0')}`);
           }
@@ -236,13 +239,8 @@ export class RomLayout {
       }
     }
 
-    if (free) {
-      // it runs on into the next page: a size of its own leaves a gap or an overlap there
-      const changed = this.unmatchedFiles.find(f => f.crossPage && !f.package && f.originalLocation !== undefined && f.originalSize !== f.size);
-      if (changed) throw new Error(`${changed.name} is crossPage and has another size than in the ROM (${changed.size}, was ${changed.originalSize}): it cannot keep its place`);
-    }
-    const candidates = this.unmatchedFiles
-      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size && (!free || f.crossPage))
+    const candidates = free ? [] : this.unmatchedFiles
+      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size)
       .sort((a, b) => a.originalLocation! - b.originalLocation!);
     const displaced: string[] = [];
     for (const f of candidates) {
@@ -257,12 +255,58 @@ export class RomLayout {
       pinned.add(f);
       reserved.push(...ranges);
     }
+    const kept = pinned.size;
+
+    // A file larger than a page goes whole into one bank (HiROM: two pages). Banks are tried from its original bank up,
+    // then down (the low banks stay for the code that must be in them, and the ROM does not grow). In a bank, a place is
+    // taken only if each half keeps room for the assembly bound to that bank and half (blocks reached with a 16-bit
+    // address); the first such place counting from the bank start, then from the bank end.
+    const BANK = 2 * PAGE;
+    const banks = Math.floor(maxPages * PAGE / BANK);
+    const need = new Map<string, number>();
+    for (const f of this.unmatchedFiles) {
+      if (pinned.has(f) || !f.parts || f.bank === undefined) continue;
+      const upper = f.upper ?? (f.type.isPatch || f.type.isBlock ? true : false);
+      const key = `${f.bank}:${upper ? 1 : 0}`;
+      need.set(key, (need.get(key) ?? 0) + (f.size || 0));
+    }
+    const freeIn = (start: number, end: number, taken: [number, number][]) => {
+      let free = end - start;
+      for (const [a, b] of taken) free -= Math.max(0, Math.min(b, end) - Math.max(a, start));
+      return free;
+    };
+    const large = this.unmatchedFiles.filter(f => !pinned.has(f) && !f.split && f.size > PAGE).sort((a, b) => b.size - a.size);
+    for (const f of large) {
+      if (this.config.memoryMode === MemoryMapMode.Lo || f.size > BANK) throw new Error(`${f.name} (${f.size} bytes) is larger than a page and cannot be placed`);
+      const own = f.originalLocation !== undefined ? Math.min(Math.floor(f.originalLocation / BANK), banks - 1) : 0;
+      const order = [...Array.from({ length: banks - own }, (_, i) => own + i), ...Array.from({ length: own }, (_, i) => own - 1 - i)];
+      let at = -1;
+      for (const bank of order) {
+        const bankStart = bank * BANK, bankEnd = bankStart + BANK;
+        const inBank = reserved.filter(([a, b]) => a < bankEnd && b > bankStart);
+        const starts = [bankStart, ...inBank.map(([, b]) => b), bankEnd - f.size, ...inBank.map(([a]) => a - f.size)]
+          .filter(s => s >= bankStart && s + f.size <= bankEnd);
+        at = starts.find(s => {
+          if (inBank.some(([a, b]) => s < b && s + f.size > a)) return false;
+          const taken: [number, number][] = [...inBank, [s, s + f.size]];
+          return freeIn(bankStart, bankStart + PAGE, taken) >= (need.get(`${bank}:0`) ?? 0)
+            && freeIn(bankStart + PAGE, bankEnd, taken) >= (need.get(`${bank}:1`) ?? 0);
+        }) ?? -1;
+        if (at >= 0) break;
+      }
+      if (at < 0) throw new Error(`No bank has room for ${f.name} (${f.size} bytes)`);
+      f.location = at;
+      pinned.add(f);
+      reserved.push([at, at + f.size]);
+      console.log(`  ${at.toString(16).toUpperCase().padStart(6, '0')}: ${f.name} (larger than a page, whole in its bank)`);
+    }
+
     reserved.sort((a, b) => a[0] - b[0]);
     const maxEnd = reserved.reduce((m, r) => Math.max(m, r[1]), 0);
     const rest = this.unmatchedFiles.filter(f => !pinned.has(f));
     this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...rest);
-    console.log(`Pinned layout: ${pinned.size} files at their original location, ${rest.length} to place`);
-    if (free) console.log('  free layout: only files that run over the end of a page keep their place');
+    console.log(`Pinned layout: ${kept} files at their original location, ${rest.length} to place`);
+    if (free) console.log('  free layout: only split files larger than a page keep their place');
     if (packages.size && displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
 
     let page: number;
@@ -302,6 +346,24 @@ export class RomLayout {
         }
         if (this.bestDepth) console.log(`Gap ${gapStart.toString(16).toUpperCase().padStart(6, '0')} matched with ${this.bestDepth} files ${this.bestRemain} remaining`);
         this.commitPage();
+
+        // The room left at the end of a page goes to a split file of a package that is too large for it: it runs on in
+        // the same half of the next bank, as the loader reads it, so the halves a package needs are filled to the end.
+        // It starts at an even address: a loader that reads words (Brain Lord) would read the last byte of a half and
+        // the first of the next bank together.
+        const at = position + (position & 1);
+        if (free && gapEnd === pageEnd && at < gapEnd && this.config.memoryMode !== MemoryMapMode.Lo) {
+          const room = gapEnd - at;
+          const index = this.unmatchedFiles.findIndex(f => f.split && f.size > room && f.upper === this.currentUpper
+            && dataRanges(at, f.size, true).every(([s, e]) => e <= maxPages * PAGE && !reserved.some(([a, b]) => s < b && e > a)));
+          if (index >= 0) {
+            const [file] = this.unmatchedFiles.splice(index, 1);
+            file.location = at;
+            reserved.push(...dataRanges(at, file.size, true));
+            reserved.sort((a, b) => a[0] - b[0]);
+            console.log(`  ${at.toString(16).toUpperCase().padStart(6, '0')}: ${file.name} (split, runs on into the next bank)`);
+          }
+        }
       }
     }
 

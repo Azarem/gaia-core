@@ -30,7 +30,7 @@ The first key is the group. A block without `parts` is itself one part.
 |---|---|
 | `scene` | Sub-folder of the extracted file |
 | `movable` | `true`: may be placed in any bank. Default `false`: the file gets `?BANK nn` and keeps its bank |
-| `crossPage` | `true`: the code runs on over the end of a page into the next block (an instruction across `$xx:7FFF`/`$8000`, or a fall-through). Without `pinnedLayout` the block keeps its original location |
+| `crossPage` | `true`: the code runs on over the end of a page into the next block (an instruction across `$xx:7FFF`/`$8000`, or a fall-through). With `pinnedLayout` it keeps its original location across the page; without it the block is packed like any other |
 | `order` | Sort position |
 | `base` | 2-byte pointers in the block are offsets from another origin, see [08](08-references-and-banks.md#tables-of-offsets) |
 | `postProcess` | Special conversions: `Lookup`, `Label`, `Extract`. Rarely needed |

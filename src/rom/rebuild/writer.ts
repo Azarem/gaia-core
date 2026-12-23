@@ -434,7 +434,7 @@ export class RomWriter {
             let label = str;
 
             let ix = 0;
-            while (ix < label.length && RomProcessingConstants.ADDRESS_SPACE.includes(label[ix])) {
+            while (ix < label.length && (RomProcessingConstants.ADDRESS_SPACE.includes(label[ix]) || RomProcessingConstants.BYTE_OF_ADDRESS.includes(label[ix]))) {
               ix++;
             }
 
@@ -566,6 +566,12 @@ export class RomWriter {
                 continue;
               case AddressType.Bank:
                 currentObj = new Byte(loc >> 16);
+                continue;
+              case AddressType.LowByte:
+                currentObj = new Byte(loc & 0xFF);
+                continue;
+              case AddressType.HighByte:
+                currentObj = new Byte((loc >> 8) & 0xFF);
                 continue;
               case AddressType.WBank:
                 currentObj = new Word(loc >> 16);

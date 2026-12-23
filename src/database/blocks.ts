@@ -10,7 +10,7 @@ export class DbBlock {
   public movable: boolean;
   /**
    * The code runs on over the end of a page into the next block (an instruction across $xx:7FFF/$xx:8000, or a fall-through):
-   * a layout without pinnedLayout keeps this block at its original location. Mark both blocks.
+   * pinnedLayout lets it keep its original location across the page; without pinnedLayout it is packed like any other block.
    */
   public crossPage?: boolean;
   public group?: string;

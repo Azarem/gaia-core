@@ -70,6 +70,10 @@ export class TransformProcessor {
         : Address.resolveBank(this._romDataReader.position, this._blockReader._root.config.memoryMode);
         const adrs = new Address(bank, offset, this._blockReader._root.config.memoryMode, true);
         loc = adrs.toLocation();
+    } else if(transform.match(/^[<>][A-Fa-f0-9]{6}$/)) {
+      // one byte of an address loaded byte by byte (`<` low, `>` high): the label must still hold that byte
+      loc = parseInt(transform.substring(1), 16);
+      type = Address.typeFromCode(transform[0]);
     } else if(transform.match(/^[*^][A-Fa-f0-9]{6}$/)) {
       loc = parseInt(transform.substring(1), 16);
       type = Address.typeFromCode(transform[0]);

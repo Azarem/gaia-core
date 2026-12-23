@@ -531,7 +531,7 @@ export class AssemblerState {
         const addrMode = this.root.addrLookup[opCode.mode];
         let size = addrMode.size;
         if (size === AsmReader.VARIABLE_SIZE_INDICATOR || opCode.mode === 'Immediate') {
-          size = operand?.startsWith('^') || operand?.length === 2 ? 2 : 3;
+          size = operand?.startsWith('^') || operand?.startsWith('<') || operand?.startsWith('>') || operand?.length === 2 ? 2 : 3;
         }
 
         const operands: unknown[] = operand2 != null ? [opnd1, this.context.parseOperand(operand2)] : [opnd1];
