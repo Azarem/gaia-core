@@ -68,7 +68,7 @@ Palette files keep their ROM size. Older cores padded them to 512 bytes.
 | Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
 | `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
 
-Use `true` for mapping. It is needed for `crossPage` and `package`. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+Use `true` for mapping and for a byte-exact test. It is needed for `crossPage` and `package`. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. No file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
 
 Declare the filler at the end of banks as what it is. For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
 

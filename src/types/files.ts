@@ -47,6 +47,11 @@ export class ChunkFile {
   /** Location and size in the original ROM (files.json start/end, or a block's first part start/last part end); used by pinnedLayout. */
   originalLocation?: number;
   originalSize?: number;
+  /**
+   * A block whose parts came from separate places in the original ROM: each run of adjacent parts, with the name of
+   * its first part. With pinnedLayout the block is placed as one piece per run, so that each run keeps its place.
+   */
+  originalRuns?: { start: number; end: number; label?: string }[];
   /** From files.json: the file may span a 32 KB page boundary at its original location. */
   crossPage?: boolean;
   /** From files.json: the file goes on in the same half of the next bank; its rawData is the joined data. */

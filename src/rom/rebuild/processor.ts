@@ -9,6 +9,7 @@ import { resolveCompression } from '../../compression';
 import { AsmBlock } from '../../types/assembly';
 import type { TypedNumber } from '../../types/operands';
 import type { ICompressionProvider } from '../../types/compression';
+import { MemoryMapMode } from '../../types/addressing';
 
 /**
  * ROM rebuild processor
@@ -121,6 +122,7 @@ export class RomProcessor {
 
     // Calculate ASM sizes
     for (const file of allFiles) ChunkFileUtils.calculateSize(file);
+    if (this.writer.root.config.pinnedLayout) RomProcessor.splitRuns(allFiles, asmFiles, this.writer.root.config.memoryMode === MemoryMapMode.Lo);
 
     // Assign locations
     const layout = new RomLayout(allFiles, this.writer.root);
@@ -141,6 +143,48 @@ export class RomProcessor {
     for (const file of allFiles) await this.writer.writeFile(file, fileLookup);
 
     return masterLookup;
+  }
+
+  /**
+   * pinnedLayout: a block whose parts came from separate places in the original ROM (originalRuns) becomes one piece
+   * per run of adjacent parts, so that each run can keep its original location. The first piece keeps the block's
+   * name, the others are named `<block>@<original location>`. A block whose runs cannot be found again by the label of
+   * their first part (renamed or removed) stays whole and is placed as one file.
+   */
+  public static splitRuns(allFiles: ChunkFile[], asmFiles: ChunkFile[], loRom: boolean): void {
+    for (const file of [...asmFiles]) {
+      const runs = file.originalRuns;
+      const parts = file.parts;
+      if (!runs || runs.length < 2 || !parts || file.type.isPatch) continue;
+
+      const cuts = [0];
+      for (const run of runs.slice(1)) {
+        const label = run.label?.toUpperCase();
+        const from = cuts[cuts.length - 1];
+        const ix = label ? parts.findIndex((p, i) => i > from && p.label?.toUpperCase() === label) : -1;
+        if (ix < 0) break;
+        cuts.push(ix);
+      }
+      if (cuts.length !== runs.length) continue;
+      cuts.push(parts.length);
+
+      for (let k = 0; k < runs.length; k++) {
+        const piece: ChunkFile = k === 0 ? file : Object.assign(Object.create(Object.getPrototypeOf(file)), file);
+        const { start, end } = runs[k];
+        piece.parts = parts.slice(cuts[k], cuts[k + 1]);
+        for (const part of piece.parts) part.file = piece;
+        if (k > 0) piece.name = `${file.name}@${start.toString(16).toUpperCase().padStart(6, '0')}`;
+        piece.location = piece.originalLocation = start;
+        piece.originalSize = end - start;
+        piece.originalRuns = undefined;
+        piece.upper = loRom || (start & 0x8000) !== 0;
+        ChunkFileUtils.calculateSize(piece);
+        if (k > 0) {
+          allFiles.push(piece);
+          asmFiles.push(piece);
+        }
+      }
+    }
   }
 
   /** Whether the packed file (header, then packed data) still expands to the unpacked data, header included */

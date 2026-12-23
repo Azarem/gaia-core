@@ -385,6 +385,13 @@ export class DbRootUtils {
             chunkFile.location = sourceBlock.parts[0].start;
             chunkFile.originalLocation = sourceBlock.parts[0].start;
             chunkFile.originalSize = sourceBlock.parts[sourceBlock.parts.length - 1].end - sourceBlock.parts[0].start;
+            const runs: { start: number; end: number; label?: string }[] = [];
+            for (const part of sourceBlock.parts) {
+              const last = runs[runs.length - 1];
+              if (last && last.end === part.start) last.end = part.end;
+              else runs.push({ start: part.start, end: part.end, label: part.name });
+            }
+            if (runs.length > 1) chunkFile.originalRuns = runs;
             chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
             chunkFile.base = sourceBlock.base ?? chunkFile.base;
           }

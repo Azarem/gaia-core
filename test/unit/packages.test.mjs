@@ -2,7 +2,7 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChunkFile, DbFile, DbFileType, RomLayout, RomWriter, dataRanges, groupPackages, splitSize, updateOffsetTables } from '../../dist/index.mjs';
+import { AsmBlock, ChunkFile, DbFile, DbFileType, RomLayout, RomProcessor, RomWriter, dataRanges, groupPackages, splitSize, updateOffsetTables } from '../../dist/index.mjs';
 
 const type = new DbFileType({ name: 'Bin', extension: 'bin', type: 'Binary' });
 const config = { memoryMode: 'Hi', cpuMode: 'Fast', pinnedLayout: true, sfxPack: 'Individual', entryPoints: [] };
@@ -109,4 +109,27 @@ test('errors', async () => {
   assert.throws(() => new RomLayout(entries.map((e) => load(e, rom)), { ...root, config: { ...config, pinnedLayout: false } }).organize(), /needs pinnedLayout/);
   assert.throws(() => new DbFile({ name: 'x', type: 'Bin', start: 0, end: 4, offsetTable: { count: 1, stride: 4 } }), /needs a package/);
   await assert.rejects(build(entries.filter((e) => e.name !== 'c').map((e) => load(e, rom))), /entry 2 points at no file/);
+});
+
+test('pinned layout: a block from several places in the ROM is placed run by run', () => {
+  const blockType = new DbFileType({ name: 'Assembly', extension: 'asm', type: 'Assembly', isBlock: true });
+  const file = new ChunkFile(blockType, 'blk');
+  const part = (label, size) => { const p = new AsmBlock(file, 0, size, label); return p; };
+  file.parts = [part('A', 4), part('B', 2), part('C', 6)];
+  file.originalRuns = [{ start: 0x8000, end: 0x8006, label: 'A' }, { start: 0x9000, end: 0x9006, label: 'C' }];
+  const all = [file], asm = [file];
+  RomProcessor.splitRuns(all, asm, true);
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map(f => [f.name, f.originalLocation, f.originalSize, f.size]), [['blk', 0x8000, 6, 6], ['blk@009000', 0x9000, 6, 6]]);
+  assert.equal(all[1].parts[0].file, all[1]);
+  assert.equal(asm.length, 2);
+
+  // a run whose first label is gone: the block stays whole
+  const whole = new ChunkFile(blockType, 'whole');
+  whole.parts = [new AsmBlock(whole, 0, 4, 'A'), new AsmBlock(whole, 0, 6, 'X')];
+  whole.originalRuns = [{ start: 0x8000, end: 0x8004, label: 'A' }, { start: 0x9000, end: 0x9006, label: 'C' }];
+  const all2 = [whole];
+  RomProcessor.splitRuns(all2, [whole], true);
+  assert.equal(all2.length, 1);
+  assert.equal(whole.parts.length, 2);
 });
