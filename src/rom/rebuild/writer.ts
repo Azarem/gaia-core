@@ -66,6 +66,8 @@ export class RomWriter {
 
   public async repack(files: ChunkFile[], modules?: string[])
   : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array }> {
+    // A pinnedOnly file type (filler) only holds space at its original location: without pinnedLayout it is left out.
+    if (!this.root.config.pinnedLayout) files = files.filter(file => !file.type.pinnedOnly);
     const processor = new RebuildProcessor(this);
     const masterLookup = await processor.repack(files, modules);
 

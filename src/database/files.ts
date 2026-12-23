@@ -83,6 +83,8 @@ export class DbFileType {
   public struct?: string;
   public base?: number;
   public upper?: boolean;
+  /** Opt-in: files of this type are rebuilt only with pinnedLayout and left out of other rebuilds, such as filler that holds unused space at its original location. */
+  public pinnedOnly?: boolean;
 
   constructor(data: Partial<DbFileType>) {
     if(!data.name) throw new Error('Name is required');
@@ -100,5 +102,6 @@ export class DbFileType {
     this.struct = data.struct ?? undefined;
     this.base = data.base ?? undefined;
     this.upper = data.upper ?? undefined;
+    this.pinnedOnly = data.pinnedOnly ?? undefined;
   }
 }

@@ -38,6 +38,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `header` | Bytes in front of the packed data that are kept as they are (`2` for the size of a Quintet tile map). `-2`: a 2-byte size word stands in front of the data, as in the Quintet sound list |
 | `struct` | Extracts as assembly with this struct, for example sprite sets |
 | `base` | Tile base of sprite sets, in bytes |
+| `pinnedOnly` | Files of this type are rebuilt only with `pinnedLayout` and left out otherwise. For filler that keeps unused space at its original place, so that the files after it stay where they are |
 | `isBlock`, `isPatch` | The types for blocks and patches |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
