@@ -13,3 +13,5 @@ export * from './extract-state';
 export * from './byte-exact'
 
 export * from './game-folder';
+
+export * from './asset-delta';

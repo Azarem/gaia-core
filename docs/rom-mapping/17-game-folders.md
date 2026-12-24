@@ -31,6 +31,15 @@ const { extractedDir, romVariable } = gameWorkspace(game.folder, game.region);
 
 `"own": ["copdef"]` in `game.json` turns taking over off for a file.
 
+## Graphics in patches
+
+Edited graphics, palettes, maps and sprites are mostly game data. A game folder holds them as asset deltas (`patches/us/fonts/gfx_fonts.bin.delta.json`): ranges to copy from the files the user extracted from their own ROM, runs of one byte, and the bytes that are in none of them. The extracted files are found by SHA-1, so renaming one does not break a delta.
+
+- `encodeAssetDelta(name, data, sources)` and `applyAssetDelta(delta, find)` handle one file and read nothing from disk. An editor encodes on save and applies before a build.
+- `packPatchAssets` and `unpackPatchAssets` do the same for folders.
+
+A copy from any extracted file has at least 16 bytes, so shorter pieces that happen to match stay in the delta. The delta does not know who made the new bytes: art copied from another game is stored as new.
+
 ## Code
 
 A game may declare a module for its [member types](07-data-structs.md): `"code": "types/index.mjs"`, whose default export is `(region) => memberTypes`. It is a plain ES module without imports from packages. `.mjs` marks it as one everywhere: in Node, in a browser and inside `node_modules`, where Node does not run TypeScript.
