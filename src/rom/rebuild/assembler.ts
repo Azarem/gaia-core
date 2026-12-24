@@ -36,6 +36,20 @@ export class Assembler {
   //public blockIndex: number = 0;
   public lastDelimiter?: number;
   private partTypes?: Map<string, string>;
+  private partNames?: Set<string>;
+
+  /** The block of the blocks.json part being written: the last one opened by a part's label, else the file's first */
+  public currentPart(): AsmBlock | undefined {
+    if (!this.partNames) {
+      this.partNames = new Set();
+      for (const block of this.root.blocks) for (const part of block.parts) if (part.name) this.partNames.add(part.name);
+    }
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const label = this.blocks[i].label;
+      if (label && this.partNames.has(label)) return this.blocks[i];
+    }
+    return this.blocks[0];
+  }
 
   /** The type of the part declared in blocks.json under this name, if any */
   public partType(name: string): string | undefined {

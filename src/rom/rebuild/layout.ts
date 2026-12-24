@@ -3,9 +3,7 @@ import { ChunkFile } from '../../types/files';
 import { MemoryMapMode } from '../../types/addressing';
 import type { DbConfig } from '../../database/config';
 import type { DbRoot } from '../../database/root';
-import { BinType } from '../../types/resources';
 import { dataRanges } from '../halves';
-import { groupPackages, placePackage } from './packages';
 
 /**
  * ROM layout planner
@@ -25,25 +23,31 @@ export class RomLayout {
   private bestRemain = 0;
   private root: DbRoot;
   private config: DbConfig;
-  private sfxPackType: string;
-  public readonly srcFiles: ChunkFile[] = [];
-  public readonly sfxFiles: ChunkFile[] = [];
+  /** The files of each chain (files.json `chain`): those files.json lists in its order, then added ones by name */
+  public readonly chains = new Map<string, ChunkFile[]>();
 
   constructor(files: ChunkFile[], root: DbRoot) {
     this.root = root;
     this.config = root.config;
-    this.sfxPackType = root.config.sfxPack ?? root.config.sfxType;
-    this.srcFiles = files;
-    this.sfxFiles = this.sfxPackType !== 'Individual' ? files.filter(x => x.type.type === 'Sound')
-      .sort((a, b) => {
-        const aId = parseInt(a.name.substring(a.name.length - 2, a.name.length), 16);
-        const bId = parseInt(b.name.substring(b.name.length - 2, b.name.length), 16);
-        return aId - bId;
-      }) : [];
-      
+    const order = new Map(root.files.map((f, i) => [f.name, i]));
+    // A file that files.json does not list (added by a project) joins the chain whose files.json entries share its
+    // folder (`<group>/<scene>`), so a new record goes on the end of the list the loader walks.
+    const chainFolders = new Map<string, string>();
+    for (const f of root.files) if (f.chain && f.group) chainFolders.set('/' + [f.group, f.scene].filter(Boolean).join('/'), f.chain);
+    for (const file of files) {
+      if (!file.chain && file.folder && !order.has(file.name) && !file.type.isBlock && !file.type.isPatch)
+        for (const [folder, chain] of chainFolders) if (file.folder.endsWith(folder)) file.chain = chain;
+      if (!file.chain) continue;
+      const chain = this.chains.get(file.chain) ?? [];
+      chain.push(file);
+      this.chains.set(file.chain, chain);
+    }
+    const rank = (f: ChunkFile) => order.get(f.name) ?? Infinity;
+    for (const chain of this.chains.values()) chain.sort((a, b) => rank(a) - rank(b) || (rank(a) === Infinity ? a.name.localeCompare(b.name) : 0));
+
     // Filter out zero-size files and order: assembly first, then by size desc
     this.unmatchedFiles = files.filter(x => (x.size || 0) > 0)
-      .filter(x => this.sfxPackType === 'Individual' || x.type.type !== 'Sound')
+      .filter(x => !x.chain)
       .sort((a, b) => {
         const aAsm = a.rawData ? 1 : 0;
         const bAsm = b.rawData ? 1 : 0;
@@ -56,87 +60,31 @@ export class RomLayout {
 
   public organize(): number {
     if (this.config.pinnedLayout) return this.organizePinned(false);
-    // packages and files across a page: placed by organizePinned in its free mode
-    if (this.unmatchedFiles.some(x => x.package || x.crossPage)) return this.organizePinned(true);
-    let stripeSfx = false;
+    // files across a page, and split files larger than a page: placed by organizePinned in its free mode
+    const PAGE_SIZE = RomProcessingConstants.PAGE_SIZE;
+    if (this.unmatchedFiles.some(x => x.crossPage || (x.split && x.size > PAGE_SIZE))) return this.organizePinned(true);
     let page: number;
     const maxPages = this.config.memoryMode === MemoryMapMode.Hi ? 0x80 
       : this.config.memoryMode === MemoryMapMode.ExHi ? 0x100
       : 0x40;
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    const reserved = this.placeChains([], maxPages, true);
+    const chainEnd = reserved.reduce((m, r) => Math.max(m, r[1]), 0);
     for (page = 0; page < maxPages; page++) {
       if (this.unmatchedFiles.length === 0) break;
-      let start = page << 15; // 0x8000 per page
-      let remain = RomProcessingConstants.PAGE_SIZE;
-      
-      if(start <= this.config.sfxLocation && start + remain > this.config.sfxLocation) {
-        const gap = this.config.sfxLocation - start;
-        //if(gap) do something
-
-        if(this.sfxPackType === 'Sequential') {
-          let offset = 0;
-          for(const file of this.sfxFiles) {
-            file.location = start + offset;
-            console.log(`  ${file.location.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
-            offset += file.size;
-            if(offset & RomProcessingConstants.PAGE_SIZE) {
-              offset &= 0x7FFF;
-              console.log(`Page ${start.toString(16).toUpperCase().padStart(6, '0')} matched with SFX files 0 remaining`);
-              start += RomProcessingConstants.PAGE_SIZE;
-              page++;
-            }
-          }
-          console.log(`Page ${start.toString(16).toUpperCase().padStart(6, '0')} matched with SFX files ${remain} remaining`);
-          start += offset;
-          remain = RomProcessingConstants.PAGE_SIZE - offset;
-        } else if(this.sfxPackType === 'Striped') {
-          stripeSfx = true;
-        }
-      }
+      const pageStart = page << 15; // 0x8000 per page
+      // a chain starts at a page start: the page is packed after it, up to the next one
+      let start = pageStart;
+      for (const [a, b] of reserved) if (a <= start && start < b) start = b;
+      const end = reserved.filter(([a]) => a >= start && a < pageStart + PAGE).reduce((m, [a]) => Math.min(m, a), pageStart + PAGE);
+      let remain = end - start;
+      if (remain <= 0) continue;
 
       if ((page === 0 && this.config.memoryMode === MemoryMapMode.Lo) ||
           (page === 1 && this.config.memoryMode === MemoryMapMode.Hi)) {
         remain -= RomProcessingConstants.SNES_HEADER_SIZE;
       }
 
-      if(stripeSfx) {
-        let offset = 0;
-        while(remain > 0 && this.sfxFiles.length) {
-          const file = this.sfxFiles.shift();
-          if(!file) continue;
-          file.location = start + offset;
-          console.log(`  ${file.location.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
-          offset += file.size;
-          if(offset & RomProcessingConstants.PAGE_SIZE) {
-            offset &= 0x7FFF;
-            console.log(`Page ${start.toString(16).toUpperCase().padStart(6, '0')} matched with SFX files 0 remaining`);
-            start += RomProcessingConstants.PAGE_SIZE;
-            page++;
-
-            if(offset) {
-              const newFile = new ChunkFile(Object.values(this.root.fileTypes).find(x => x.type === BinType.Binary)!, file.name + "_2", 0, 0);
-              const end = file.rawData!.length - offset;
-              newFile.rawData = file.rawData!.slice(end);
-              newFile.size = newFile.rawData.length;
-              this.sfxFiles.unshift(newFile);
-              this.srcFiles.push(newFile);
-              file.sizeHeader = file.rawData!.length;
-              file.rawData = file.rawData!.slice(0, end);
-              file.size -= offset;
-              offset = 0;
-            }
-            remain = RomProcessingConstants.PAGE_SIZE;
-            break;
-          } else {
-            remain -= file.size;
-          }
-        }
-        start += offset;
-        if(!this.sfxFiles.length) {
-          stripeSfx = false;
-        }
-
-      }
-      
       this.currentUpper = this.config.memoryMode === MemoryMapMode.Lo || (page & 1) !== 0;
       this.currentBank = this.config.memoryMode === MemoryMapMode.Lo ? page : (page >> 1);
       this.bestDepth = 0;
@@ -171,7 +119,65 @@ export class RomLayout {
       throw new Error(`Unable to match ${this.unmatchedFiles.length} files\r\n${names}`);
     }
 
-    return page;
+    return Math.max(page, Math.ceil(chainEnd / PAGE));
+  }
+
+  /**
+   * Places each chain (files.json `chain`) as one run, before any other file. Pinned (`free` false): at its original
+   * location. Otherwise at the start of the first page where the whole run is free, from the page it was in upward, then
+   * downward; in HiROM only pages of the half it keeps to (its first file's `upper`, else the half it was in).
+   * Adds the ranges taken to `reserved` and returns it.
+   */
+  private placeChains(reserved: [number, number][], maxPages: number, free: boolean): [number, number][] {
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    const hi = this.config.memoryMode !== MemoryMapMode.Lo;
+    const fits = (ranges: [number, number][]) => ranges.every(([s, e]) => e <= maxPages * PAGE && !reserved.some(([a, b]) => s < b && e > a));
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    for (const [name, files] of this.chains) {
+      const original = files[0].originalLocation ?? 0;
+      let ranges: [number, number][] | undefined;
+      if (!free) {
+        ranges = this.layChain(files, original);
+        if (!fits(ranges)) throw new Error(`Chain ${name}: no room at its original location ${hex(original)}`);
+      } else {
+        const upper = files[0].upper ?? (original & PAGE) !== 0;
+        const own = Math.min(Math.floor(original / PAGE), maxPages - 1);
+        const pages = [...Array.from({ length: maxPages - own }, (_, i) => own + i), ...Array.from({ length: own }, (_, i) => own - 1 - i)];
+        for (const page of pages) {
+          if (hi && ((page & 1) === 1) !== upper) continue;
+          const tried = this.layChain(files, page * PAGE);
+          if (fits(tried)) { ranges = tried; break; }
+        }
+        if (!ranges) throw new Error(`Chain ${name}: no room for its ${files.length} files`);
+      }
+      reserved.push(...ranges);
+      reserved.sort((a, b) => a[0] - b[0]);
+      console.log(`Chain ${name}: ${files.length} files from ${hex(files[0].location)} to ${hex(ranges[ranges.length - 1][1])}`);
+    }
+    return reserved;
+  }
+
+  /**
+   * Lays the files of a chain out back to back from `start` and returns the ranges they take. In HiROM the run keeps to
+   * the half of a bank `start` is in: at the end of that half it goes on in the same half of the next bank, and a file
+   * across that end is written split.
+   */
+  private layChain(files: ChunkFile[], start: number): [number, number][] {
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    const hi = this.config.memoryMode !== MemoryMapMode.Lo;
+    const upper = (start & PAGE) !== 0;
+    const ranges: [number, number][] = [];
+    let pos = start;
+    for (const file of files) {
+      if (hi && pos % PAGE === 0 && ((pos & PAGE) !== 0) !== upper) pos += PAGE;
+      file.location = pos;
+      const pieces = dataRanges(pos, file.size, hi);
+      file.split = hi && pieces.length > 1 ? true : undefined;
+      if (!pieces.length) continue;
+      ranges.push(...pieces);
+      pos = pieces[pieces.length - 1][1];
+    }
+    return ranges;
   }
 
   /**
@@ -179,13 +185,12 @@ export class RomLayout {
    * (files.json start, or a block's first part); a file may span a 32 KB page boundary there only when
    * files.json marks it crossPage. Everything else is packed, page by page, into the space left between
    * the pinned ranges, with the same search as organize().
-   * File packages go first. One that has grown takes the space after it: what was there is packed elsewhere.
+   * Chains go first.
    *
-   * `free` (no pinnedLayout, a project with packages or crossPage files): only a `split` file of a package that is larger
-   * than a page keeps its original location. Every other file of a package is packed like any file, into the half of a bank its package uses;
-   * the offset tables are written for the places they get (updateOffsetTables), so the files of a package need not stay
-   * together or in order. A crossPage file is packed like any other: one that fits in a page goes into a page, a larger
+   * `free` (no pinnedLayout, a project with crossPage files or split files larger than a page): nothing keeps its
+   * original location. A crossPage file is packed like any other: one that fits in a page goes into a page, a larger
    * one (HiROM) is placed whole inside one bank first, since a DMA source or a bank-relative read does not leave its bank.
+   * A split file goes into the room left at the end of a page and runs on into the same half of the next bank.
    */
   private organizePinned(free: boolean): number {
     const PAGE = RomProcessingConstants.PAGE_SIZE;
@@ -199,48 +204,12 @@ export class RomLayout {
       : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
     if (header) reserved.push([header - RomProcessingConstants.SNES_HEADER_SIZE, header]);
 
-    // Packed sfx have no files.json entry: they go back where extraction read them, from sfxLocation in id order
-    if (this.sfxFiles.length) {
-      const ranges = this.placePinnedSfx();
-      if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
-        throw new Error('Packed sfx overlap the internal header or run past the end of the ROM');
-      }
-      reserved.push(...ranges);
-      console.log(`Pinned sfx: ${this.sfxFiles.length} files from ${this.config.sfxLocation.toString(16).toUpperCase().padStart(6, '0')}`);
-    }
+    // Chains go first: pinned, at their original location; free, from the page they were in
+    this.placeChains(reserved, maxPages, free);
 
     const pinned = new Set<ChunkFile>();
-    const packages = groupPackages(this.unmatchedFiles);
-    for (const [name, files] of packages) {
-      if (this.config.memoryMode === MemoryMapMode.Lo) throw new Error(`Package ${name}: file packages are for HiROM`);
-      if (free) {
-        for (const f of files) {
-          // one that fits in a page is packed into the half of a bank its package uses; a split file then simply does
-          // not run on into the next bank
-          if (f.size <= PAGE) { f.upper = (f.originalLocation! & PAGE) !== 0; continue; }
-          const ranges = dataRanges(f.originalLocation!, f.size, f.split);
-          if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
-            throw new Error(`Package ${name}: no room for ${f.name} at ${f.originalLocation!.toString(16).toUpperCase().padStart(6, '0')}`);
-          }
-          f.location = f.originalLocation!;
-          reserved.push(...ranges);
-          pinned.add(f);
-        }
-        continue;
-      }
-      placePackage(name, files);
-      for (const f of files) {
-        const ranges = dataRanges(f.location, f.size, f.split);
-        if (ranges.some(([start, end]) => end > maxPages * PAGE || reserved.some(([a, b]) => start < b && end > a))) {
-          throw new Error(`Package ${name}: no room for ${f.name} at ${f.location.toString(16).toUpperCase().padStart(6, '0')}`);
-        }
-        reserved.push(...ranges);
-        pinned.add(f);
-      }
-    }
-
     const candidates = free ? [] : this.unmatchedFiles
-      .filter(f => !f.package && f.originalLocation !== undefined && f.originalSize === f.size)
+      .filter(f => f.originalLocation !== undefined && f.originalSize === f.size)
       .sort((a, b) => a.originalLocation! - b.originalLocation!);
     const displaced: string[] = [];
     for (const f of candidates) {
@@ -306,8 +275,7 @@ export class RomLayout {
     const rest = this.unmatchedFiles.filter(f => !pinned.has(f));
     this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...rest);
     console.log(`Pinned layout: ${kept} files at their original location, ${rest.length} to place`);
-    if (free) console.log('  free layout: only split files larger than a page keep their place');
-    if (packages.size && displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
+    if (displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
 
     let page: number;
     for (page = 0; page < maxPages; page++) {
@@ -347,14 +315,14 @@ export class RomLayout {
         if (this.bestDepth) console.log(`Gap ${gapStart.toString(16).toUpperCase().padStart(6, '0')} matched with ${this.bestDepth} files ${this.bestRemain} remaining`);
         this.commitPage();
 
-        // The room left at the end of a page goes to a split file of a package that is too large for it: it runs on in
-        // the same half of the next bank, as the loader reads it, so the halves a package needs are filled to the end.
+        // The room left at the end of a page goes to a split file that is too large for it: it runs on in the same half
+        // of the next bank, as the loader reads it.
         // It starts at an even address: a loader that reads words (Brain Lord) would read the last byte of a half and
         // the first of the next bank together.
         const at = position + (position & 1);
         if (free && gapEnd === pageEnd && at < gapEnd && this.config.memoryMode !== MemoryMapMode.Lo) {
           const room = gapEnd - at;
-          const index = this.unmatchedFiles.findIndex(f => f.split && f.size > room && f.upper === this.currentUpper
+          const index = this.unmatchedFiles.findIndex(f => f.split && f.size > room && (f.upper ?? this.currentUpper) === this.currentUpper
             && dataRanges(at, f.size, true).every(([s, e]) => e <= maxPages * PAGE && !reserved.some(([a, b]) => s < b && e > a)));
           if (index >= 0) {
             const [file] = this.unmatchedFiles.splice(index, 1);
@@ -373,45 +341,6 @@ export class RomLayout {
     }
 
     return Math.max(page, Math.ceil(maxEnd / PAGE));
-  }
-
-  /**
-   * Lays the packed sfx out from config.sfxLocation in id order, as extraction reads them:
-   * Sequential runs straight on; Striped skips the other half of the bank when it crosses a page,
-   * so a file that crosses is split there and its remainder becomes a Binary file of its own.
-   * Unchanged sfx land on their original bytes. Returns the ranges they take.
-   */
-  private placePinnedSfx(): [number, number][] {
-    const PAGE = RomProcessingConstants.PAGE_SIZE;
-    const ranges: [number, number][] = [];
-    let pos = this.config.sfxLocation;
-    let runStart = pos;
-    const queue = [...this.sfxFiles];
-    while (queue.length) {
-      const file = queue.shift()!;
-      file.location = pos;
-      console.log(`  ${pos.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
-      const pageEnd = (Math.floor(pos / PAGE) + 1) * PAGE;
-      const over = pos + file.size - pageEnd;
-      if (this.sfxPackType === 'Striped' && over > 0 && file.rawData) {
-        const binType = Object.values(this.root.fileTypes).find(x => x.type === BinType.Binary)!;
-        const tail = new ChunkFile(binType, file.name + '_2', 0, 0);
-        const end = file.rawData.length - over;
-        tail.rawData = file.rawData.slice(end);
-        tail.size = tail.rawData.length;
-        this.srcFiles.push(tail);
-        queue.unshift(tail);
-        file.sizeHeader = file.rawData.length;
-        file.rawData = file.rawData.slice(0, end);
-        file.size -= over;
-        ranges.push([runStart, pageEnd]);
-        pos = runStart = pageEnd + PAGE;
-        continue;
-      }
-      pos += file.size;
-    }
-    ranges.push([runStart, pos]);
-    return ranges;
   }
 
   private testDepth(startIndex: number, depth: number, remain: number, asmMode: boolean): boolean {

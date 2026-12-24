@@ -154,7 +154,7 @@ It finds the header through the checksum and its complement, so it stops on a RO
 1. Copy the fields into `config.json`.
 2. For each vector the game uses, choose a label name (`native_nmi_008488`) and make that label exist: a part or a name at that address. Write any other non-zero vector as the integer the script prints. **A vector whose label does not exist is written as 0 and the ROM does not boot.**
 3. Set `"pinnedLayout": true` while you map. Data keeps its place, and data that moves from blocks to files does not shift the rest.
-4. Set `compression` to `null` until you have found an algorithm, and `"sfxCount": 0` unless the game has a Quintet-style sound list.
+4. Set `compression` to `null` until you have found an algorithm.
 5. Leave out `bankMirror` for now. Set it after the first extraction with code: if nearly every reference has the same `.bXX` suffix, that is the value. See [08](08-references-and-banks.md#bank-mirrors).
 6. LoROM: set `defaultBank` if the game's usual data bank is not `$81`, which is the default (RS1 uses 0).
 

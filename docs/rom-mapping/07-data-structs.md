@@ -17,7 +17,7 @@ The goal is no `Binary` part at the end. Each range is one of these:
 | `Offset` | 2 | Address in a bank |
 | `Address` | 3 | SNES address |
 | `Location` | 3 | File offset, not a SNES address |
-| `OddLocation` | 3 | A calculation of one game (Robotrek), supplied by its baserom, see [08](08-references-and-banks.md#oddlocation) |
+| a module type | any | A value one game computes in its own way, supplied by its baserom (`memberTypes`), see [08](08-references-and-banks.md#module-member-types) |
 | `Binary` | any | Raw bytes |
 | `Code`, `Branch` | any | Code; `Branch` is internal |
 
@@ -32,7 +32,7 @@ Every name in `structs.json` and `stringTypes.json` is a type too.
 | `@Type` | 3-byte pointer |
 | `Type[N]` | N items, **hex** |
 | `Type(N)` | Fixed size of N bytes, **hex** (strings) |
-| `Type[@N]` | Struct member: as many items as earlier member N says, **decimal** index |
+| `Type[@N]` | Struct member: as many items as earlier member N (a `Byte`, `Word` or module number) says, **decimal** index. A list of plain values (`Byte[@1]`) is written on one line: `[ #00, #03 ]` |
 | `~Type` | Soft: does not replace an existing type |
 | `Type!` | Raw string, see [09](09-strings.md#dictionaries) |
 

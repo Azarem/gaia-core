@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { byteExactModule, testByteExact } from '../../dist/index.mjs';
 
 const source = () => ({
-  config: { sfxPack: 'Individual' }, transforms: { a: [] }, rewrites: { 1: 2, 3: 4 }, fileTypes: {}, structs: {},
+  config: { keepPacked: true }, transforms: { a: [] }, rewrites: { 1: 2, 3: 4 }, fileTypes: {}, structs: {},
   names: { 0x130: 'after' }, labels: { 1: 'name', 2: '#$8000' },
   strings: { Text: { terminator: 0xCA, greedyTerminator: true, commands: {}, dictionaries: { d: { command: 0xD6, commandName: 'LU', entries: ['a'] } }, layers: [{ map: ['x', null, 'x'] }] } },
   files: { g: { s: { packed: { start: 0, end: 4, type: 'Bitmap' }, header: { start: 4, end: 8, type: 'Bitmap', compressed: false } } } },
@@ -19,7 +19,7 @@ const source = () => ({
 
 test('the mapping it is given stays as it is', () => {
   const module = source();
-  byteExactModule(module, { rawRanges: { table: [[0x120, 0x130]] }, config: { sfxPack: undefined }, dropRewrites: [3] });
+  byteExactModule(module, { rawRanges: { table: [[0x120, 0x130]] }, config: { keepPacked: undefined }, dropRewrites: [3] });
   assert.deepEqual(module, source());
 });
 
@@ -32,9 +32,9 @@ test('text keeps dictionary commands, terminators and glyph codes', () => {
 });
 
 test('changes to code and values are left out', () => {
-  const module = byteExactModule(source(), { config: { sfxPack: undefined }, dropRewrites: [3] });
+  const module = byteExactModule(source(), { config: { keepPacked: undefined }, dropRewrites: [3] });
   assert.deepEqual([module.transforms, module.rewrites, module.labels], [{}, { 1: 2 }, { 1: 'name' }]);
-  assert.equal(module.config.sfxPack, undefined);
+  assert.equal(module.config.keepPacked, undefined);
   const { packed, header } = module.files.g.s;
   assert.equal(packed.type, 'Bitmap');
   assert.ok(!('compressed' in header) && module.fileTypes[header.type]);

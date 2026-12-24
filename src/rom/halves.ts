@@ -2,7 +2,7 @@ import { RomProcessingConstants } from '../types/constants';
 
 /**
  * HiROM data that keeps to one half of each 64 KB bank ($0000-$7FFF or $8000-$FFFF) and goes on in the same half of
- * the next bank (files.json `split` and `package`).
+ * the next bank (files.json `split`, and chains).
  */
 const PAGE = RomProcessingConstants.PAGE_SIZE;
 

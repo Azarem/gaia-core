@@ -22,11 +22,10 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `start`, `end`, `type` | Required. The type is a key of `fileTypes.json` |
 | `compressed`, `compression` | Override the type, see [11](11-compression.md) |
 | `struct`, `base` | Override the type |
-| `upper` | Data for the upper half of a bank (HiROM) |
+| `upper` | HiROM: `true` places the file only in upper halves of banks (`$8000`-`$FFFF`), `false` only in lower halves. Unset: either |
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
-| `package` | Files that stay together in order, see below |
-| `offsetTable` | This file of a package holds offsets to the others |
+| `chain` | Files with the same chain name are placed back to back in files.json order, as a loader that walks records one after another reads them, see below |
 
 ## fileTypes.json
 
@@ -68,7 +67,7 @@ Palette files keep their ROM size. Older cores padded them to 512 bytes.
 | Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
 | `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
 
-Use `true` for mapping and for the [byte-exact test](04-workflow-and-gates.md#byte-exact-test), which sets it in memory. Without it, only a `split` file of a package that is larger than a page keeps its original location, and every other file of a package is placed on its own (see packages below). A `crossPage` file or block is packed like any other: one that fits in a page goes into a page, and one larger than a page (HiROM) is placed whole inside one bank, at the first free place there, since a DMA source or a bank-relative read does not leave its bank. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. Packed sound (`sfxType`/`sfxPack` `Sequential` or `Striped`) is laid out again from `sfxLocation` in id order, as extraction reads it, so unchanged sound keeps its place. With `pinnedLayout`, no file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
+Use `true` for mapping and for the [byte-exact test](04-workflow-and-gates.md#byte-exact-test), which sets it in memory. Without it nothing keeps its original location. A `split` file may fill the room left at the end of a page and run on into the same half of the next bank. A `crossPage` file or block is packed like any other: one that fits in a page goes into a page, and one larger than a page (HiROM) is placed whole inside one bank, at the first free place there, since a DMA source or a bank-relative read does not leave its bank. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. A chain is placed first: with `pinnedLayout` at its original location, otherwise from the start of the page it was in (upward, then downward) in the half of a bank it keeps to. With `pinnedLayout`, no file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
 
 There is no flag that keeps a file at its place in a free layout, and a file that seems to need one is a sign that something is not mapped yet. The game reaches every piece of data through a number in its code or in its tables, and each of those can be written as a reference that follows the data when it moves:
 
@@ -81,28 +80,31 @@ Keeping such a file in place only hides the missing reference: the free layout t
 
 Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
 
-## Packages: files with offset tables
+## Chains: records a loader walks
 
-For data that the game finds through a table of offsets, such as the whole sound data of Brain Lord:
+Some loaders find a record by walking the ones before it: the Quintet sound effect lists of Soul Blazer and Robotrek are a 2-byte size and the data, one after another. Give each record a files.json entry with the same `chain`:
 
 ```json
-"song_table": { "start": 447414, "end": 447672, "type": "SoundData", "package": "sound", "split": true,
-                "offsetTable": { "start": 2, "count": 32, "stride": 8, "size": 6, "bigEndian": true } },
-"song_00": { "start": 447672, "end": 450956, "type": "Song", "package": "sound", "split": true }
+"sfx00": { "start": 589824, "end": 589871, "type": "Sound", "chain": "sfx", "upper": false },
+"sfx01": { "start": 589871, "end": 589909, "type": "Sound", "chain": "sfx", "upper": false }
 ```
 
-| `offsetTable` | Meaning |
-|---|---|
-| `start` | Position of the first entry in the file, default 0 |
-| `count`, `stride` | Entries, and bytes from one to the next. An entry starts with a 32-bit offset from the start of the table's file, counted within one half of each bank |
-| `size` | Position in the entry of the 16-bit file size |
-| `bigEndian` | Byte order |
+The rebuild places the files back to back in files.json order. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`).
 
-Needs HiROM, uncompressed files, and all files in the same half of their banks. With `pinnedLayout` the package stays in order: after a file whose size changed, the next ones follow at even addresses. Without it, each file goes wherever there is room in that half of a bank (a `split` file that fits in a page then simply does not run on into the next bank), and only a `split` file larger than a page keeps its place; this needs a loader that finds every file through the table (Brain Lord: yes; a loader that reads the files one after another: no). An offset may then be negative. In both cases the table is recalculated. You can replace files but not add any, and other values inside (loop points) are not recalculated. Leave `split` out for data the game reads without a bank change.
+## Tables of offsets and sizes
+
+Data that the game finds through a table of offsets is asm: the table is a blocks.json part with a struct, and the offsets and sizes are [module member types](08-references-and-banks.md#module-member-types) that the baserom supplies, written `!label`. The rebuild writes them for wherever the files and the table go. Brain Lord's sound tables are the model (`sound_tables.asm`):
+
+```
+sound_sample_table [
+  sample_entry < !sample_00, !sample_00, #$0000 >   ;00
+```
+
+Its `SoundOffset32` is a big-endian offset from the start of the table, counted over upper halves; `SoundSize` the size of the file the offset before it names. The sound files have `upper: true` and `split`.
 
 ## Sound
 
-- **Quintet list:** sizes and data one after another. Set `sfxLocation`, `sfxCount`, `sfxType` (`Sequential` or `Striped`) and `sfxPack` in `config.json`. Do not set them for other games.
+- **Quintet list:** sizes and data one after another: one files.json entry per record, type with `header: -2`, and a `chain` (see above). Illusion of Gaia's baserom reads them through a table of pointers instead (`SFXTable.patch.asm`), so its records are plain files.
 - **Other engines:** read the upload code. Separate driver, sample directory, samples (BRR: 9 bytes per block), sequences and instrument data. Give each a file type.
 - Pointers may be linear, not SNES addresses. RS1 subtracts `$28000` to get the file offset.
 

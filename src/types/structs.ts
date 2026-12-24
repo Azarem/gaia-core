@@ -30,6 +30,20 @@ export function markListCut(arr: unknown[]): void {
  */
 export const LIST_DELIMITER = Symbol('listDelimiter');
 
+/**
+ * Set on a list of plain values whose count an earlier member of its struct holds (`Byte[@1]`, not enumerable): the
+ * writer puts it on one line, `[ #00, #03 ]`.
+ */
+export const COUNTED_VALUES = Symbol('countedValues');
+
+export function isCountedValues(arr: unknown[]): boolean {
+  return (arr as unknown as { [COUNTED_VALUES]?: boolean })[COUNTED_VALUES] === true;
+}
+
+export function markCountedValues(arr: unknown[]): void {
+  Object.defineProperty(arr, COUNTED_VALUES, { value: true, enumerable: false, configurable: true });
+}
+
 export function getListDelimiter(arr: unknown[]): { location: number; type: string } | undefined {
   return (arr as unknown as { [LIST_DELIMITER]?: { location: number; type: string } })[LIST_DELIMITER];
 }

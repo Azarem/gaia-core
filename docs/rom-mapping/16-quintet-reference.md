@@ -64,4 +64,4 @@ The meanings come from the old guide and were not checked again; ids and operand
 
 ## Sound
 
-Soul Blazer, Illusion of Gaia and Robotrek keep sound effects as a list of size and data. Values in `config.json`: Soul Blazer 229376 / 33 / `Sequential`, Robotrek 589824 / 52 / `Striped`. The music format is described in [illusion-of-gaia-audio-format.md](../illusion-of-gaia-audio-format.md).
+Soul Blazer, Illusion of Gaia and Robotrek keep sound effects as a list of size and data, walked from the start: Soul Blazer 33 records from `$07:8000` (LoROM, running on across banks), Robotrek 52 from `$C9:0000` and Illusion of Gaia 60 from `$C5:0000` (lower halves only). Each record is a files.json entry; Soul Blazer and Robotrek tie them together with `chain`, and their loaders take the start as labels ([10](10-files-graphics-audio.md#chains-records-a-loader-walks)). Illusion of Gaia's baserom reads them through a pointer table (`SFXTable.patch.asm`), so its records are plain files that may go anywhere. The music format is described in [illusion-of-gaia-audio-format.md](../illusion-of-gaia-audio-format.md).

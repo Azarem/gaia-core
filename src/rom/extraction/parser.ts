@@ -13,12 +13,14 @@ import {
   StructDef,
   Byte,
   Word, 
-  CpuMode,
+  Long,
+  TypedNumber,
   markListCut,
+  markCountedValues,
   markListDelimiter,
   BlockReaderConstants,
 } from '../../types';
-import type { DbStringType } from '../../database';
+import type { DbMemberType, DbStringType } from '../../database';
 import type { BlockReader } from './blocks';
 
 /**
@@ -31,6 +33,8 @@ export class TypeParser {
   private readonly _stringReader: StringReader;
   private readonly _stringTypes: Record<string, DbStringType>;
   private readonly _referenceManager: ReferenceManager;
+  /** The members of the struct being read, for module member types */
+  private _structParts?: unknown[];
 
   constructor(blockReader: BlockReader) {
     this._blockReader = blockReader;
@@ -44,7 +48,7 @@ export class TypeParser {
    * Parses one type from the ROM at the current position.
    *
    * `maxItems` bounds the number of objects the item loop produces. It is set by the struct member
-   * notation `name[@N]`, where N is the (decimal) index of an earlier Byte member of the same struct
+   * notation `name[@N]`, where N is the (decimal) index of an earlier Byte or Word member of the same struct
    * that holds the item count (the sprite-group header's 13th byte is the sub-sprite count).
    * `maxItems === 0` returns an empty list.
    */
@@ -76,7 +80,11 @@ export class TypeParser {
     
     if (stringType) return this._stringReader.parseString(stringType, fixedSize, isRaw);
 
+    const memberType = this._blockReader._root.memberTypes[fixedTypeName];
+    if (memberType) return this.parseModuleMember(memberType, isSoft);
+
     const addrType = Address.typeFromCode(fixedTypeName[0]);
+    if (addrType === AddressType.Module) throw new Error(`Type ${fixedTypeName}: a reference written with ! needs a module member type (memberTypes)`);
     const isPtr = addrType !== AddressType.Unknown;
 
     // Parse raw values
@@ -101,7 +109,6 @@ export class TypeParser {
           return this.parseLocation(this._romDataReader.readUShort(), bank, AddressType.Offset, fixedTypeName, isSoft);
         case MemberType.Address:
         case MemberType.Location:
-        case MemberType.OddLocation:
           return this.parseLocation(this._romDataReader.readUShort(), this._romDataReader.readByte(), mType as unknown as AddressType, fixedTypeName, isSoft);
         case MemberType.Binary:
           return this.parseBinary(fixedSize);
@@ -179,7 +186,9 @@ export class TypeParser {
 
           let partLocation = prevPosition;
 
-          // Parse each member of the struct
+          // Parse each member of the struct; module member types see the members before them
+          const outerParts = this._structParts;
+          this._structParts = parts;
           for (let i = 0; i < memberCount; i++) {
             //const transform = this._blockReader._transformProcessor.getTransform();
             //if(transform !== null) debugger;
@@ -188,15 +197,21 @@ export class TypeParser {
               // name[@N]: the item count is the value of the earlier member N of this struct
               const countIx = parseInt(countedMember[2], 10);
               const countPart = countIx < i ? parts[countIx] : undefined;
-              if (!(countPart instanceof Byte)) {
-                throw new Error(`Member ${i} of ${targetType.name}: ${types[i]} must name an earlier Byte member`);
+              if (!(countPart instanceof Byte || countPart instanceof Word)) {
+                throw new Error(`Member ${i} of ${targetType.name}: ${types[i]} must name an earlier Byte or Word member`);
               }
-              parts[i] = this.parseType(countedMember[1], reg, depth + 1, bank, false, countPart.value);
+              const itemType = countedMember[1];
+              const isStruct = !!this._blockReader._root.structs[itemType.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase()];
+              // a struct list ends at the count; a list of plain values (`Byte[@1]`) is that many values
+              parts[i] = isStruct ? this.parseType(itemType, reg, depth + 1, bank, false, countPart.value)
+                : Array.from({ length: countPart.value }, () => this.parseType(itemType, reg, depth + 1, bank, true));
+              if (!isStruct) markCountedValues(parts[i] as unknown[]);
             } else {
               parts[i] = this.parseType(types[i], reg, depth + 1, bank, false);
             }
             //this._blockReader._transformProcessor.applyTransform(transform, i, parts);
           }
+          this._structParts = outerParts;
 
           // Advance (hide) discriminator if it is the last member
           if (discOffset !== undefined 
@@ -314,35 +329,11 @@ export class TypeParser {
 
     let adrs: Address | undefined;
     let loc: number;
-    const oddLocation = addrType === AddressType.OddLocation && !hasOffset ? this._blockReader._root.oddLocation : undefined;
-    if(oddLocation) {
-      loc = oddLocation.decode(offset | (bank! << 16), this._romDataReader.position - 3);
-    } else if(addrType === AddressType.Location || hasOffset) {
+    if(addrType === AddressType.Location || hasOffset) {
       loc = offset | (bank! << 16);
       if(hasOffset && !this._blockReader._currentChunk!.compressed) loc += this._blockReader._currentChunk!.location;
       //adrs = Address.fromInt(loc, this._blockReader._root.config.memoryMode);
     } else {
-      if(addrType === AddressType.OddLocation) {
-        const bankFlag = this._blockReader._root.config.cpuMode === CpuMode.Fast ? Address.FAST_BANK_FLAG : 0;
-        const bankReal = this._romDataReader.position >> 16;
-        const isVeryOdd = bankReal !== this._blockReader._root.config.oddLocationBase;
-        const bankSpan = this._blockReader._root.config.oddLocationSpan ?? (this._romDataReader.romData.length >> 16);
-
-        let oddBank = bank! << 1 | (offset & 0x8000 ? 1 : 0);
-        offset &= 0x7FFF;
-
-        oddBank += bankReal;
-
-        if(oddBank >= bankSpan) {
-          oddBank += Address.DATA_BANK_FLAG - bankSpan; 
-        } else if(isVeryOdd) {
-          oddBank |= Address.DATA_BANK_FLAG;
-        } else {
-          offset |= 0x8000;
-        }
-
-        bank = oddBank & 0x7F | bankFlag;
-      }
       // Bank cannot be null, instead use bank from current position
       const resolvedBank = bank ?? Address.resolveBank(this._romDataReader.position, this._blockReader._root.config.memoryMode);
   
@@ -356,7 +347,12 @@ export class TypeParser {
       loc = adrs.toLocation();
     }
 
+    // keep the encoded SNES address of 3-byte pointers so the bank mirror survives the rebuild
+    return this.referenceTo(loc, addrType, typeName, isSoft, hasOffset, addrType === AddressType.Address && adrs ? adrs.toInt() : undefined);
+  }
 
+  /** A reference to a ROM location: names the location and notes the type of the data there */
+  private referenceTo(loc: number, addrType: AddressType, typeName: string | undefined, isSoft: boolean | undefined, hasOffset: boolean, snes?: number): LocationWrapper {
     // If the location is inside the current block and there is no rewrite for it...
     if (
       //this._blockReader._currentChunk &&
@@ -378,8 +374,33 @@ export class TypeParser {
       this._referenceManager.tryAddName(loc, isSoft ? "~" + referenceName : referenceName);
     }
 
-    // keep the encoded SNES address of 3-byte pointers so the bank mirror survives the rebuild
-    return new LocationWrapper(loc, addrType, addrType === AddressType.Address && adrs ? adrs.toInt() : undefined);
+    return new LocationWrapper(loc, addrType, snes);
+  }
+
+  /**
+   * A member of a module member type: the module reads the value, a reference becomes `!label`. The members of the
+   * struct read before it are passed as numbers, or `{ target }` for references.
+   */
+  private parseModuleMember(type: DbMemberType, isSoft: boolean): unknown {
+    const root = this._blockReader._root;
+    const position = this._romDataReader.position;
+    const members = (this._structParts ?? []).map(part => part instanceof TypedNumber ? part.value
+      : part instanceof LocationWrapper ? { target: part.location } : undefined);
+    const value = type.read(this._romDataReader.romData, position, {
+      part: { location: this._blockReader._currentAsmBlock?.location ?? position },
+      members,
+      pinned: root.config.pinnedLayout === true,
+      memoryMode: root.config.memoryMode,
+      address: at => Address.fromLocation(at, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror).toInt(),
+    });
+    this._romDataReader.position = position + type.size;
+    if (typeof value !== 'number') return this.referenceTo(value.target, AddressType.Module, type.target, isSoft, false);
+    switch (type.size) {
+      case 1: return new Byte(value);
+      case 2: return new Word(value);
+      case 3: return new Long(value);
+      default: return Uint8Array.from({ length: type.size }, (_, i) => Math.floor(value / 2 ** (8 * i)) & 0xFF);
+    }
   }
 
   private parseCode(reg: Registers): Op[] {

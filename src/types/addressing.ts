@@ -14,7 +14,8 @@ export enum AddressType {
   Relative = 'Relative',
   WRelative = 'WRelative',
   Location = 'Location',
-  OddLocation = 'OddLocation',
+  /** `!label`: a value computed by the module member type of the struct member that holds it */
+  Module = 'Module',
   /** `<label`: the low byte of the label's address (an address loaded one byte at a time) */
   LowByte = 'LowByte',
   /** `>label`: the high byte of the label's address, bits 8-15 */
@@ -178,7 +179,7 @@ export class Address {
       case '%':
         return AddressType.Location;
       case '!':
-        return AddressType.OddLocation;
+        return AddressType.Module;
       case '<':
         return AddressType.LowByte;
       case '>':
@@ -200,7 +201,7 @@ export class Address {
         return '*';
       case AddressType.Location:
         return '%';
-      case AddressType.OddLocation:
+      case AddressType.Module:
         return '!';
       case AddressType.LowByte:
         return '<';

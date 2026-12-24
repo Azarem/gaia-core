@@ -10,6 +10,5 @@ export enum MemberType {
   Binary = 'Binary',
   Code = 'Code',
   Branch = 'Branch',
-  Location = 'Location',
-  OddLocation = 'OddLocation'
+  Location = 'Location'
 } 

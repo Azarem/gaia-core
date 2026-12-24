@@ -13,6 +13,11 @@ export class DbBlock {
    * pinnedLayout lets it keep its original location across the page; without pinnedLayout it is packed like any other block.
    */
   public crossPage?: boolean;
+  /**
+   * HiROM: the half of a bank the block is placed in, upper ($8000-$FFFF) or lower ($0000-$7FFF). Undefined keeps the
+   * half it was found in.
+   */
+  public upper?: boolean;
   public group?: string;
   public scene?: string;
   public parts: DbPart[];
@@ -39,6 +44,7 @@ export class DbBlock {
     this.name = data.name ?? '';
     this.movable = data.movable ?? false;
     this.crossPage = data.crossPage ?? undefined;
+    this.upper = data.upper ?? undefined;
     this.group = data.group ?? undefined;
     this.scene = data.scene ?? undefined;
     this.parts = (data.parts ?? []).sort((a, b) => {

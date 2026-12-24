@@ -11,7 +11,7 @@ const copdef = {
 /** LoROM, two files; `Target` is pinned to bank 2. */
 const build = async (code, { patch, config, target = '?BANK 02\nTarget {\n RTS\n}\n' } = {}) => {
   const root = DbRootUtils.fromGameModule({
-    config: { memoryMode: 'Lo', cpuMode: 'Slow', sfxLocation: 0x7FFFFF, sfxType: 'Individual', compression: '', ...config },
+    config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '', ...config },
     files: {}, blocks: {}, groups: {}, structs: {}, labels: {}, names: {}, rewrites: {}, transforms: {}, overrides: {},
     mnemonics: {}, strings: {}, types: {}, headers: [], addrModes: snes.addressingModes, copdef,
     fileTypes: { Block: { extension: 'asm', type: 'Block', isBlock: true }, Patch: { extension: 'patch.asm', type: 'Patch', isPatch: true } },

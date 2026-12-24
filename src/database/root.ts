@@ -17,7 +17,7 @@ import type { TransformWarning } from '../types/transforms';
 import { DbScene } from './scenes';
 import { DbGroup } from './groups';
 import { resolveCompression } from '../compression';
-import type { DbGameRomModule, OddLocationCodec } from './modules';
+import type { DbGameRomModule, DbMemberType } from './modules';
 import { BlockWriter } from '../rom/extraction/writer';
 import { BlockReader } from '../rom/extraction/blocks';
 import { RomWriter } from '../rom/rebuild/writer';
@@ -71,7 +71,8 @@ export interface DbRoot {
   blockNotes: Record<string, string>;
   partNotes: Record<string, string>;
   types: Record<number, string>;
-  oddLocation?: OddLocationCodec;
+  /** Struct member types supplied by the module */
+  memberTypes: Record<string, DbMemberType>;
   /** `transforms.json` blocks that do not exist in `blocks.json` (found at load time). */
   transformWarnings: TransformWarning[];
 }
@@ -330,7 +331,7 @@ export class DbRootUtils {
       blockNotes: module.blockNotes ?? {},
       partNotes: module.partNotes ?? {},
       types: typeLookup,
-      oddLocation: module.oddLocation,
+      memberTypes: module.memberTypes ?? {},
       transformWarnings
     };
 
@@ -347,13 +348,11 @@ export class DbRootUtils {
       chunkFile.originalSize = sourceFile.size;
       chunkFile.crossPage = sourceFile.crossPage;
       chunkFile.split = sourceFile.split;
-      chunkFile.package = sourceFile.package;
-      chunkFile.offsetTable = sourceFile.offsetTable;
+      chunkFile.chain = sourceFile.chain;
       chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
       chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
       chunkFile.compression = sourceFile.compression ?? chunkFile.compression;
       chunkFile.base = sourceFile.base ?? chunkFile.base;
-      chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
     } else if (type.isBlock) {
       const sourceBlock = root.blocks.find(x => x.name === chunkFile.name);
       if(sourceBlock) {
@@ -367,7 +366,7 @@ export class DbRootUtils {
           else runs.push({ start: part.start, end: part.end, label: part.name });
         }
         if (runs.length > 1) chunkFile.originalRuns = runs;
-        chunkFile.upper = root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0;
+        chunkFile.upper = sourceBlock.upper ?? (root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0);
         chunkFile.base = sourceBlock.base ?? chunkFile.base;
         chunkFile.crossPage = sourceBlock.crossPage ?? chunkFile.crossPage;
       }
@@ -394,6 +393,8 @@ export class DbRootUtils {
       const chunkFile = existing ?? new ChunkFile(type, entry.name);
 
       if(group) chunkFile.group = group;
+      const path = entry.path.replace(/\\/g, '/');
+      chunkFile.folder = path.slice(0, path.lastIndexOf('/'));
 
       if(chunkFile.type.isBlock || chunkFile.type.isPatch || chunkFile.struct) {
         const chunkData = await readFileAsText(entry.path);

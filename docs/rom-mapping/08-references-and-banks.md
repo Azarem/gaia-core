@@ -11,7 +11,7 @@ A baserom can be edited only if references are labels. A plain number rebuilds t
 | `^label` | 1 | Bank only |
 | `*label` | 2 | Bank only, as a word |
 | `%label` | 3 | File offset |
-| `!label` | 3 | `OddLocation` |
+| `!label` | any | Computed by the module member type of its struct member, see [below](#module-member-types) |
 
 Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, `LDA #$^table`. An address loaded one byte at a time uses `LDA #$<table` (low byte) and `LDA #$>table` (high byte, bits 8-15). `<` and `>` work only in instruction operands: in data they open and close a struct. `label+N` and `label-N` are hex byte offsets. `label+M` points at the marker `[::]` in a string. `block.label` is only for reading; the rebuild ignores the block name.
 
@@ -119,12 +119,22 @@ Never use them to change the game. The extracted text must show what the ROM con
 - [ ] Only a few `.bXX` suffixes, and you know why each is there
 - [ ] A test that moves one movable block still boots
 
-## OddLocation
+## Module member types
 
-`!label` is a 3-byte pointer whose calculation belongs to one game, so it lives in the baserom and not in core. The game module supplies it (core 1.0.14 or later):
+A value whose calculation belongs to one game lives in its baserom, not in core: a pointer counted in half banks, an offset from the start of a table, a size, a number stored high byte first. The module supplies such types by name, and `structs.json` uses the names like built-in types:
 
 ```ts
-export const db: DbGameRomModule = { /* ... */ oddLocation: { decode(value, position) { /* ROM location */ }, encode(location, position) { /* pointer */ } } };
+export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size: 3, target: 'Binary', read(rom, position, context) { /* ... */ }, write(target, position, context) { /* ... */ } } } };
 ```
 
-`value` is the three bytes, little endian, and `position` the ROM location of the first of them. Extraction uses `decode`. `encode` is used only with `pinnedLayout`; every other rebuild writes the plain ROM location, which needs a patched loader. Let `encode` throw for a location the game cannot reach. The model is `src/odd-location.ts` in `gaia-robotrek-baserom`: decoding and encoding again gives the original bytes for all 762 pointers.
+| Field | Meaning |
+|---|---|
+| `size` | Bytes in the ROM |
+| `target` | Type of what a reference leads to, for extraction (a struct or `Binary`); leave it out when the targets are parts or files already |
+| `read(rom, position, context)` | Extraction: `{ target }`, a ROM location written as `!label`, or a plain number |
+| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.size` is the size of the file the label names. Throw for a target the game cannot reach |
+| `encode(value)` | Optional: the bytes of a plain number (`#$0047`); without it a number is written little-endian |
+
+`context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
+
+`!` is an error outside a struct member of a module type. Models: `src/map-pointer.ts` in `gaia-robotrek-baserom` (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `src/sound-types.ts` in `gaia-brainlord-baserom` (big-endian offsets counted over upper halves, sizes of files, counts).

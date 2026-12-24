@@ -90,7 +90,7 @@ State on 2026-12-22 with core 1.0.14, measured with the steps above:
 | Illusion of Gaia US | Yes | `npm run test:rom`; `npm test` runs the tests of the tools |
 | Robotrek US | Yes | `npm test` |
 
-`pinnedLayout` in `config.json`: off for Soul Blazer, Illusion of Gaia, Robotrek and Terranigma, which are pinned only in the test. Brain Lord needs it for its `package` files, and Romancing SaGa does not fit without it (`frozen_lake_01_map`).
+`pinnedLayout` in `config.json`: off for Soul Blazer, Illusion of Gaia, Robotrek and Terranigma, which are pinned only in the test. Brain Lord uses it in mapping, and Romancing SaGa does not fit without it (`frozen_lake_01_map`).
 
 The JP tests of Illusion of Gaia and Robotrek fail because those mappings are not finished. Illusion of Gaia (`test:rom-jp`) does not extract: six palettes in `db-jp/files.json` end before they start. Robotrek (`test-jp`) finds no room for `unk36_list_0FD000` and `tilemap_157F4D`; ten blocks come back with another size. Soul Blazer JP has no test: its ROM is not set up.
 

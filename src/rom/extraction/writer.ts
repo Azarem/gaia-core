@@ -10,6 +10,7 @@ import {
   LocationWrapper,
   Address,
   isListCut,
+  isCountedValues,
   getListDelimiter,
   BlockReaderConstants
 } from '../../types';
@@ -673,6 +674,10 @@ export class BlockWriter {
   }
 
   private writeArray(arr: any[], depth: number): string[] {
+    if (isCountedValues(arr)) {
+      if (this._opDepth) this.forgetDelimiter();
+      return [arr.length ? `[ ${arr.map(x => this.writeObject(x, depth + 1, false, true).join(' ')).join(', ')} ]` : '[ ]'];
+    }
     const lines: string[] = [];
     const indent = '  '.repeat(Math.max(0, depth));
     const isInline = this._isInline;

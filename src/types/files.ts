@@ -1,6 +1,6 @@
 import { BinType } from './resources';
 import { AsmBlock, AsmBlockUtils } from './assembly';
-import { DbFile, DbFileType, type DbOffsetTable } from '../database/files';
+import { DbFile, DbFileType } from '../database/files';
 import { DbBlock } from '../database/blocks';
 import { ICompressionProvider } from './compression';
 import { resolveCompression } from '../compression';
@@ -47,7 +47,6 @@ export class ChunkFile {
   referenceManager?: ReferenceManager;
   isFile: boolean;
   struct?: string;
-  sizeHeader?: number;
   /** Location and size in the original ROM (files.json start/end, or a block's first part start/last part end); used by pinnedLayout. */
   originalLocation?: number;
   originalSize?: number;
@@ -60,9 +59,11 @@ export class ChunkFile {
   crossPage?: boolean;
   /** From files.json: the file goes on in the same half of the next bank; its rawData is the joined data. */
   split?: boolean;
-  /** From files.json: files placed together in their original order, and the offsets to them. */
-  package?: string;
-  offsetTable?: DbOffsetTable;
+  /** From files.json: the chain of records it belongs to (`DbFile.chain`) */
+  chain?: string;
+  /** Rebuild: the folder the source file was read from, with `/` separators. A file that files.json does not list
+   * joins the chain of the folder it sits in (see RomLayout). */
+  folder?: string;
 
   constructor(type: DbFileType, name: string, size: number = 0, location: number = 0) {
     this.type = type;
@@ -112,11 +113,15 @@ export class ChunkFile {
       return;
     }
 
-    if(fileType.header) {
+    let length = this.size;
+    if(fileType.header > 0) {
       header = new Uint8Array(rom.slice(start, start + fileType.header));
       start += fileType.header;
+    } else if (fileType.header < 0) {
+      // a size word the rebuild writes again: the file holds only the data after it
+      start -= fileType.header;
+      length += fileType.header;
     }
-    let length = this.size;
     let fileData: Uint8Array;
     const provider = this.compressed === true ? resolveCompression(this.compression, compression) : undefined;
     if (provider) {

@@ -26,6 +26,27 @@ export class Op extends OpCode {
   }
 }
 
+/** What the rebuild needs of a module member type (`DbMemberType`) */
+export interface ModuleMemberWriter {
+  size: number;
+  write(target: { location: number; size?: number }, position: number, context: { part: { location: number }; members: (number | { target: number } | undefined)[]; pinned: boolean; memoryMode: import('./addressing').MemoryMapMode; address(location: number): number }): number[];
+  encode?(value: number): number[];
+}
+
+/** `!label` in a struct member of a module member type (rebuild): the module writes the value */
+export class ModuleReference {
+  constructor(
+    public label: string,
+    /** The member type's name */
+    public typeName: string,
+    public type: ModuleMemberWriter,
+    /** The block of the blocks.json part (or the first block of the file) that holds it */
+    public part?: AsmBlock,
+  ) {}
+
+  get size(): number { return this.type.size; }
+}
+
 /**
  * Represents a block of assembly code or data
  */

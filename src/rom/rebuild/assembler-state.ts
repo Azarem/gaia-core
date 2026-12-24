@@ -1,4 +1,4 @@
-import { Byte, RomProcessingConstants, AsmBlock, Op, Word, Long, MemberType } from '../../types';
+import { Byte, RomProcessingConstants, AsmBlock, Op, Word, Long, MemberType, ModuleReference } from '../../types';
 import { DbRoot, DbStruct, OpCode } from '../../database';
 import type { Assembler } from './assembler';
 import { AsmReader } from '../extraction/asm';
@@ -25,6 +25,8 @@ export class AssemblerState {
   /** An untyped array: the block and its size when the array opened, to tell an empty array at its close */
   private readonly openBlock?: AsmBlock;
   private readonly openSize: number = 0;
+  /** A list of plain values counted by an earlier member (`Byte[@1]`): it has no delimiter */
+  private readonly countedValues: boolean = false;
 
   constructor(context: Assembler, structType?: string, openTag?: string, saveDelimiter: boolean = false) {
     this.context = context;
@@ -33,6 +35,7 @@ export class AssemblerState {
 
 
     if (structType) {
+      const counted = /\[@\d+\]$/.test(structType);
       // Strip array count and member length index from the struct type
 			structType = structType.replace(/\[@?[A-Fa-f0-9]+\]$/, "");
 
@@ -42,6 +45,7 @@ export class AssemblerState {
         if (openTag === '<' || !TypeParser.tryParseMemberType(structType)) {
           throw new Error(`Unknown struct type: ${structType}`);
         }
+        this.countedValues = counted && openTag === '[';
       } else {
         const parentName = this.dbStruct.parent?.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase();
         this.parentStruct = this.root.structs[parentName ?? ''];
@@ -84,6 +88,38 @@ export class AssemblerState {
     return this.root.structs[name]?.delimiter;
   }
 
+  /** `!label`: a value the struct member's module member type computes from the label's location */
+  private processModuleReference(): void {
+    const typeName = this.currentType;
+    const type = typeName !== undefined ? this.root.memberTypes[typeName] : undefined;
+    if (!type) {
+      throw new Error(`Line ${this.context.lineCount}: '${this.context.lineBuffer.split(/[\s,>]/)[0]}' needs a struct member of a module member type, not ${typeName ?? 'none'}`);
+    }
+    const text = this.context.lineBuffer.substring(1);
+    const end = text.search(RomProcessingConstants.SYMBOL_SPACE_REGEX);
+    const label = end >= 0 ? text.substring(0, end) : text;
+    this.context.lineBuffer = end >= 0 ? text.substring(end).replace(/^[, \t]+/, '') : '';
+    const block = this.context.currentBlock!;
+    block.objList.push(new ModuleReference(label, typeName!, type, this.context.currentPart()));
+    block.size += type.size;
+  }
+
+  /** A plain number in a struct member of a module member type that encodes its own numbers (a big-endian word) */
+  private encodeModuleValue(): void {
+    const type = this.currentType !== undefined ? this.root.memberTypes[this.currentType] : undefined;
+    if (!type?.encode) return;
+    const block = this.context.currentBlock!;
+    const last = block.objList[block.objList.length - 1];
+    let value: number | undefined;
+    if (last instanceof Byte || last instanceof Word || last instanceof Long) value = last.value;
+    else if (last instanceof Uint8Array) value = last.reduce((sum, b, i) => sum + b * 2 ** (8 * i), 0);
+    if (value === undefined) return;
+    const bytes = type.encode(value);
+    if (bytes.length !== type.size) throw new Error(`Line ${this.context.lineCount}: member type ${this.currentType} encoded ${bytes.length} bytes, not ${type.size}`);
+    block.size += bytes.length - (last instanceof Uint8Array ? last.length : last.size);
+    block.objList[block.objList.length - 1] = Uint8Array.from(bytes);
+  }
+
   private checkDisc(): void {
     if (this.discriminator === this.dataOffset && this.discriminatorLogic === "=") {
       const discriminator = this.dbStruct!.discriminator!;
@@ -102,7 +138,7 @@ export class AssemblerState {
 
   private advancePart(): void {
     if (this.currentType != null && this.discriminator != null) {
-      this.dataOffset += RomProcessingConstants.getSize(this.currentType);
+      this.dataOffset += this.root.memberTypes[this.currentType]?.size ?? RomProcessingConstants.getSize(this.currentType);
     }
 
     if (this.memberTypes != null && this.memberOffset + 1 < this.memberTypes.length) {
@@ -241,7 +277,11 @@ export class AssemblerState {
 
         // Process raw data
         if (RomProcessingConstants.ADDRESS_SPACE.includes(lineSymbol)) {
-          this.context.processRawData();
+          if (lineSymbol === '!') this.processModuleReference();
+          else {
+            this.context.processRawData();
+            this.encodeModuleValue();
+          }
 
           if (this.openTag === '[') {
             this.context.lastDelimiter = undefined;
@@ -273,7 +313,7 @@ export class AssemblerState {
 
           // A typed array (a struct member) closes with its own struct's delimiter only; an untyped one takes it from
           // the structs written in it
-          if (!this.dbStruct) this.delimiter = this.emptyArrayDelimiter() ?? this.context.lastDelimiter;
+          if (!this.dbStruct && !this.countedValues) this.delimiter = this.emptyArrayDelimiter() ?? this.context.lastDelimiter;
 
           // Apply delimiter if set
           if (this.delimiter != null) {

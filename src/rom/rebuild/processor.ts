@@ -1,7 +1,6 @@
 import { BinType } from '../../types/resources';
 import { ChunkFileUtils, type ChunkFile } from '../../types/files';
 import { RomLayout } from './layout';
-import { groupPackages, updateOffsetTables } from './packages';
 import { RomWriter } from './writer';
 import { Assembler, RomProcessingConstants } from '../..';
 import { DbRoot } from '../../database';
@@ -134,20 +133,23 @@ export class RomProcessor {
     // Assign locations
     const layout = new RomLayout(allFiles, this.writer.root);
     const pages = layout.organize();
-    updateOffsetTables(groupPackages(allFiles));
 
     // Rebase assemblies
     for (const file of asmFiles) ChunkFileUtils.rebase(file);
 
     // Create block lookup for resolving labels to locations
     const fileLookup: Record<string, number> = {};
-    for (const f of allFiles) fileLookup[f.name.toUpperCase()] = f.location;
+    const fileSizes: Record<string, number> = {};
+    for (const f of allFiles) {
+      fileLookup[f.name.toUpperCase()] = f.location;
+      fileSizes[f.name.toUpperCase()] = f.size;
+    }
     
     //Allocate memory for the ROM
     this.writer.allocate(pages);
 
     // Write all files
-    for (const file of allFiles) await this.writer.writeFile(file, fileLookup);
+    for (const file of allFiles) await this.writer.writeFile(file, fileLookup, fileSizes);
     this.writer.crossBank.throwIfAny();
 
     return masterLookup;

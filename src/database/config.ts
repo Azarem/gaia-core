@@ -9,10 +9,6 @@ import { CpuMode, MemoryMapMode } from '../types';
  * Converted from GaiaLib/Database/DbConfig.cs
  */
 export interface DbConfig {
-  sfxLocation: number;
-  sfxCount: number;
-  sfxType: string;
-  sfxPack: string;
   //accentMap: string[];
   compression: string;
   uncompress: boolean;
@@ -30,10 +26,6 @@ export interface DbConfig {
   chipset: number;
   ramSize: number;
   defaultBank?: number;
-  /** @deprecated Reads `OddLocation` pointers where the module has no `oddLocation` */
-  oddLocationBase?: number;
-  /** @deprecated See `oddLocationBase` */
-  oddLocationSpan?: number;
   emitLineTracking?: boolean;
   /** Opt-in: every file and block whose rebuilt size equals its original size stays at its original location; the others are packed into the space left. */
   pinnedLayout?: boolean;

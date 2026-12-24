@@ -1,18 +1,6 @@
 import { BinType } from '../types/resources';
 import { splitSize } from '../rom/halves';
 
-/** A table of offsets in a file of a package; the offsets are 32-bit and count from the start of that file. */
-export interface DbOffsetTable {
-  /** Position of the first entry in the file (default 0). */
-  start?: number;
-  count: number;
-  /** Bytes from one entry to the next; the offset is at the start of an entry. */
-  stride: number;
-  /** Position, in an entry, of the 16-bit size of the file the offset points at. */
-  size?: number;
-  bigEndian?: boolean;
-}
-
 export class DbFile {
   //public id?: string;
   public name: string;
@@ -22,6 +10,7 @@ export class DbFile {
   public compressed?: boolean;
   /** Algorithm of this file, in place of the one of its type. */
   public compression?: string;
+  /** HiROM: the half of a bank the file is placed in, upper ($8000-$FFFF) or lower ($0000-$7FFF); undefined: either */
   public upper?: boolean;
   public group?: string;
   public scene?: string;
@@ -31,10 +20,12 @@ export class DbFile {
   public crossPage?: boolean;
   /** Opt-in: the file keeps to one half of a HiROM bank and goes on in the same half of the next bank. */
   public split?: boolean;
-  /** Opt-in: files with the same package name stay together, in their original order (pinnedLayout). */
-  public package?: string;
-  /** Offsets to files of the same package, recalculated on rebuild. */
-  public offsetTable?: DbOffsetTable;
+  /**
+   * Files with the same chain name are placed back to back, in files.json order, as a loader that walks size-prefixed
+   * records reads them. In HiROM the chain keeps to the half of a bank it starts in and goes on in the same half of the
+   * next bank; in LoROM it runs straight on. The loader takes the chain's start from the label of its first file.
+   */
+  public chain?: string;
 
   constructor(data: Partial<DbFile>) {
     if(!data.name) throw new Error('Name is required');
@@ -55,9 +46,7 @@ export class DbFile {
     this.struct = data.struct ?? undefined;
     this.crossPage = data.crossPage ?? undefined;
     this.split = data.split ?? undefined;
-    this.package = data.package ?? undefined;
-    this.offsetTable = data.offsetTable ?? undefined;
-    if (this.offsetTable && !this.package) throw new Error(`File ${data.name}: offsetTable needs a package`);
+    this.chain = data.chain ?? undefined;
   }
 
   /** Size in the ROM. */

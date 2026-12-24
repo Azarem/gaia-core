@@ -2,7 +2,11 @@
   "name": "@gaialabs/core",
   "version": "1.0.14",
   "description": "GaiaLabs TypeScript Core Library - Universal ROM processing engine",
-  "funding": "https://github.com/sponsors/Azarem",
+  "funding": [
+    "https://github.com/sponsors/Azarem",
+    "https://www.patreon.com/GaiaLabs",
+    "https://ko-fi.com/gaialabs"
+  ],
   "type": "module",
   "main": "dist/index.cjs",
   "types": "dist/index.d.cts",

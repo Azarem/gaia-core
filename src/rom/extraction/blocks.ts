@@ -404,64 +404,10 @@ export class BlockReader {
     console.log('createChunkFilesFromDatabase');
     // Clear any previous results
     this._enrichedChunks = [];
-    this.createChunkFilesFromSfx();
     // Convert DbFiles to binary ChunkFiles with rawData
     this.createChunkFilesFromDbFiles();
     // Convert DbBlocks to assembly ChunkFiles with parts
     this.createChunkFilesFromDbBlocks();
-  }
-
-  /**
-   * Creates binary ChunkFiles from DbFiles (enriched with rawData)
-   */
-  private createChunkFilesFromSfx(): void {
-    let pos = this._root.config.sfxLocation;
-    let offset = 0;
-    const count = this._root.config.sfxCount;
-    const romData = this._romDataReader.romData;
-    const fileType = Object.values(this._root.fileTypes).find(x => x.type === BinType.Sound)!;
-
-    const getByte = this._root.config.sfxType === 'Striped' ? () => {
-      const byte = romData[pos + offset++];
-      if(offset & RomProcessingConstants.PAGE_SIZE) offset += RomProcessingConstants.PAGE_SIZE;
-      return byte;
-    } : () => romData[pos + offset++];
-
-    const getSize = () => getByte() | (getByte() << 8);
-
-    const getBytes = this._root.config.sfxType === 'Striped' ? (size: number) => {
-      let end = offset + size;
-      let data: Uint8Array;
-      if (end & RomProcessingConstants.PAGE_SIZE) {
-        const endLen = end & 0x7FFF;
-        size -= endLen;
-        data = romData.slice(pos + offset, pos + offset + size);
-        offset += size + RomProcessingConstants.PAGE_SIZE;
-        end = offset + endLen;
-        const data2 = romData.slice(pos + offset, pos + end);
-        data = new Uint8Array([...data, ...data2]);
-      } else {
-        data = romData.slice(pos + offset, pos + end);
-      }
-      offset = end;
-      return data;
-    } : (size: number) => {
-      const end = offset + size;
-      const data = romData.slice(pos + offset, pos + end);
-      offset = end;
-      return data;
-    }
-
-    for (let i = 0; i < count; i++) {
-      const size = getSize();
-      const startPos = pos + offset;
-      const data = getBytes(size);
-
-      const chunk = new ChunkFile(fileType, `sfx${i.toString(16).toUpperCase().padStart(2, '0')}`, size, startPos);
-      chunk.rawData = data;
-      chunk.group = 'sfx';
-      this._enrichedChunks.push(chunk);
-    }
   }
 
   /**

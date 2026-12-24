@@ -10,7 +10,8 @@ import {
   Byte,
   Word,
   Long,
-  TypedNumber
+  TypedNumber,
+  ModuleReference
 } from '../../types';
 import { DbEntryPoint, DbHeader, DbRoot } from '../../database';
 import { RomProcessor as RebuildProcessor } from './processor';
@@ -309,7 +310,7 @@ export class RomWriter {
   //   }
   // }
 
-  public async writeFile(file: ChunkFile, fileLookup: Record<string, number>): Promise<number> {
+  public async writeFile(file: ChunkFile, fileLookup: Record<string, number>, fileSizes?: Record<string, number>): Promise<number> {
     // a split file is put together first, then copied piece by piece
     const joined = file.split && file.rawData ? new Uint8Array(file.size) : undefined;
     const start = joined ? 0 : file.location;
@@ -325,13 +326,8 @@ export class RomWriter {
       if (file.compressed !== true) {
         if (file.type.header === -2) {
           remain -= 2;
-          if(file.sizeHeader !== undefined) {
-            buf[pos++] = file.sizeHeader & 0xFF;
-            buf[pos++] = (file.sizeHeader >> 8) & 0xFF;
-          } else {
-            buf[pos++] = remain & 0xFF;
-            buf[pos++] = (remain >> 8) & 0xFF;
-          }
+          buf[pos++] = remain & 0xFF;
+          buf[pos++] = (remain >> 8) & 0xFF;
         } else if (file.type.header > 0) {
           remain -= file.type.header;
           for (let i = 0; i < file.type.header; i++) buf[pos++] = data[srcPos++];
@@ -368,7 +364,7 @@ export class RomWriter {
         }
         
         // Parse assembly parts
-        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank);
+        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank, fileSizes);
       }
     }
 
@@ -386,7 +382,7 @@ export class RomWriter {
    * Parse assembly blocks and write binary data to output buffer
    * Converted from ext/GaiaLib/Rom/Rebuild/RomWriter.cs ParseAssembly method
    */
-  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck): void {
+  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck, fileSizes?: Record<string, number>): void {
     if (!blocks) {
       throw new Error('Assembly has not been parsed');
     }
@@ -420,6 +416,29 @@ export class RomWriter {
             opos += op.size;
 
             for (let i = 0; i < op.operands.length; i++) processObject(op.operands[i], op, i);
+            break;
+          } else if (currentObj instanceof ModuleReference) {
+            // `!label`: the module member type writes the value. A label naming a file gives its size too
+            const ref = currentObj;
+            let name = ref.label;
+            const dotIx = name.indexOf('.');
+            if (dotIx > 0) name = name.substring(dotIx + 1);
+            const upper = name.toUpperCase();
+            const local = includeLookup[upper];
+            const location = local ? local.location : fileLookup[upper];
+            if (location === undefined) throw new Error(`Unknown label '!${ref.label}' in ${block.label ?? block.file.name}`);
+            const size = local ? undefined : fileSizes?.[upper];
+            const bytes = ref.type.write({ location, size }, position, {
+              part: { location: ref.part?.location ?? block.location },
+              members: [],
+              pinned: root.config.pinnedLayout === true,
+              memoryMode: root.config.memoryMode,
+              address: at => Address.fromLocation(at, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror).toInt(),
+            });
+            if (bytes.length !== ref.size) throw new Error(`Member type ${ref.typeName} wrote ${bytes.length} bytes for '!${ref.label}', not ${ref.size}`);
+            for (let i = 0; i < bytes.length; i++) outBuffer[position + i] = bytes[i] & 0xFF;
+            position += bytes.length;
+            opos += bytes.length;
             break;
           } else if (currentObj instanceof Uint8Array) {
             const arr = currentObj as Uint8Array;
@@ -549,9 +568,6 @@ export class RomWriter {
             if(addrOffset !== undefined) {
               loc += addrOffset;
               loc -= rootLoc;
-            } else if (type === AddressType.OddLocation && root.config.pinnedLayout && root.oddLocation) {
-              currentObj = new Long(root.oddLocation.encode(loc, position));
-              continue;
             } else if(!isRelative && type !== AddressType.Location) {
               const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror);
               loc = address.toInt();
@@ -578,7 +594,6 @@ export class RomWriter {
                 continue;
               case AddressType.Address:
               case AddressType.Location:
-              case AddressType.OddLocation:
                 currentObj = new Long(loc);
                 continue;
               case AddressType.Unknown:

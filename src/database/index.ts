@@ -13,7 +13,6 @@ export * from './overrides';
 export * from './parts';
 export * from './paths';
 export * from './rewrites';
-export * from './sfx';
 export * from './strings';
 export * from './structs';
 export * from './transforms'; 
