@@ -67,7 +67,10 @@ export interface LoadedGame extends Game {
 }
 
 export interface GameLoadOptions {
-    /** Run the module that game.json names as `code`. Without it, a game that has one is refused. */
+    /**
+     * Run the module that game.json names as `code`. Without it, a game that has one is refused. For a folder the user
+     * works on or installed, pass true; a program that opens folders from others should ask first.
+     */
     allowCode?: boolean;
 }
 
@@ -82,7 +85,10 @@ const OWN_FILES = {
     rewrites: 'rewrites', types: 'types', transforms: 'transforms',
 } as const;
 const REGION_FILES = new Set([...Object.keys(SHARED_FILES), ...Object.keys(OWN_FILES), 'byteExact', 'aliases']);
-const NOTE_KINDS = ['blockNotes', 'partNotes', 'comments'] as const;
+/** Notes on a block or label go by its name, so a region takes them over; comments go by address and stay with their ROM */
+const NAMED_NOTES = ['blockNotes', 'partNotes'] as const;
+/** A name the extractor made from an address (`code_0080DF`): the same name in another ROM is something else */
+const ADDRESS_NAME = /_[0-9A-F]{6}$/;
 
 /** config.json values that name labels or addresses of one ROM. They stay with it like the files of `OWN_FILES`. */
 const ROM_BOUND_CONFIG = /^(native|emulation|vector)[A-Z]|^(entryPoints|allowCrossBank)$/;
@@ -179,7 +185,11 @@ export function gameModuleFromFiles(files: Record<string, unknown>, region: stri
     const module: any = { addrModes: addressingModes, headers, names: merge(`regions/${region}/names`) };
     for (const [file, property] of Object.entries(SHARED_FILES)) module[property] = shared(file);
     for (const [file, property] of Object.entries(OWN_FILES)) module[property] = read(`regions/${region}/${file}.json`);
-    for (const kind of NOTE_KINDS) module[kind] = merge(`notes/${region}/${kind}`);
+    module.comments = merge(`notes/${region}/comments`);
+    for (const kind of NAMED_NOTES) {
+        const taken = chain.slice(1).reverse().flatMap(name => Object.entries(merge(`notes/${name}/${kind}`)));
+        module[kind] = { ...Object.fromEntries(taken.filter(([name]) => !ADDRESS_NAME.test(name))), ...merge(`notes/${region}/${kind}`) };
+    }
     module.mnemonics = { ...vectors, ...module.mnemonics };
     if (memberTypes) module.memberTypes = memberTypes;
     if (module.config.memoryMode !== 'Lo' && module.config.memoryMode !== 'Hi') throw new Error(`regions/${region}/config.json: memoryMode must be "Lo" or "Hi"`);
@@ -219,8 +229,9 @@ export async function loadGameFolder(folder: string, region: string, options: Ga
     for (const name of regionChain(manifest, region)) {
         if (!existsSync(join(folder, 'regions', name))) throw new Error(`${folder} has no folder regions/${name}`);
         collect(`regions/${name}`);
+        for (const kind of NAMED_NOTES) collect(`notes/${name}/${kind}`);
     }
-    for (const kind of NOTE_KINDS) collect(`notes/${region}/${kind}`);
+    collect(`notes/${region}/comments`);
 
     let memberTypes: Record<string, DbMemberType> | undefined;
     if (manifest.code !== undefined) {

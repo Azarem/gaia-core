@@ -24,15 +24,18 @@ const { extractedDir, romVariable } = gameWorkspace(game.folder, game.region);
 
 | | Files |
 |---|---|
-| Taken over, entry by entry; an own entry replaces the whole entry | `config`, `structs`, `stringTypes`, `fileTypes`, `groups`, `mnemonics`, `copdef` |
-| Never taken over: they depend on the addresses or labels of one ROM | `blocks`, `files`, `names`, `labels`, `overrides`, `rewrites`, `types`, `transforms`, `byteExact`, `aliases`, notes, patches |
+| Taken over, entry by entry; an own entry replaces the whole entry | `config`, `structs`, `stringTypes`, `fileTypes`, `groups`, `mnemonics`, `copdef`, and the notes in `blockNotes` and `partNotes` |
+| Never taken over: they depend on the addresses or labels of one ROM | `blocks`, `files`, `names`, `labels`, `overrides`, `rewrites`, `types`, `transforms`, `byteExact`, `aliases`, `comments`, patches |
+| Never taken over from the notes | Those on a name made from an address, such as `code_0080DF`: in the other ROM it is something else |
 | Never taken over from `config` | Vectors (`native…`, `emulation…`, `vector…`), `entryPoints`, `allowCrossBank` |
 
 `"own": ["copdef"]` in `game.json` turns taking over off for a file.
 
 ## Code
 
-A game may declare a module for its [member types](07-data-structs.md): `"code": "types/index.mjs"`, whose default export is `(region) => memberTypes`. Loading runs it, so `loadGameFolder` refuses such a game unless the caller passes `allowCode: true`. It has to be `.mjs`: Node does not run TypeScript inside `node_modules`.
+A game may declare a module for its [member types](07-data-structs.md): `"code": "types/index.mjs"`, whose default export is `(region) => memberTypes`. It is a plain ES module without imports from packages. `.mjs` marks it as one everywhere: in Node, in a browser and inside `node_modules`, where Node does not run TypeScript.
+
+Loading runs the code, so `loadGameFolder` asks for `allowCode: true`. The scripts of `gaia-games` and the mapping tools pass it: they work on the user's own checkout. A program that opens game folders from others, such as an editor, should ask its user first.
 
 ## Errors
 

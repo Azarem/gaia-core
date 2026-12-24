@@ -22,6 +22,8 @@ const files = (extra = {}) => ({
   'regions/us/names/bank00.json': { 1: 'One' },
   'regions/us/names/bank01.json': { 65536: 'Two' },
   'notes/us/comments/bank00.json': { 1: 'note' },
+  'notes/us/partNotes/bank00.json': { Main: 'us main', Boot: 'us boot', code_0080DF: 'by address' },
+  'notes/jp/partNotes/bank01.json': { Boot: 'jp boot' },
   'regions/jp/config.json': { gameTitle: 'JP' },
   'regions/jp/structs.json': { b: { types: ['Address'] } },
   ...extra,
@@ -32,7 +34,7 @@ test('the main region takes its own files, names and notes merged', () => {
   assert.deepEqual(module.names, { 1: 'One', 65536: 'Two' });
   assert.deepEqual(module.comments, { 1: 'note' });
   assert.deepEqual(module.mnemonics, { ...snes.vectors, 4096: 'hp' });
-  assert.deepEqual([module.rewrites, module.partNotes, aliases], [{}, {}, {}]);
+  assert.deepEqual([module.rewrites, module.blockNotes, aliases], [{}, {}, {}]);
   assert.equal(byteExact, undefined);
 });
 
@@ -42,6 +44,12 @@ test('a region inherits shared files entry by entry, and nothing tied to the oth
   assert.deepEqual(module.copdef, { Cop00: { id: 0 } });
   assert.deepEqual([module.blocks, module.names, module.comments], [{}, {}, {}]);
   assert.deepEqual(module.config, { memoryMode: 'Hi', gameTitle: 'JP' });
+});
+
+test('notes by name are shared, notes by address are not', () => {
+  const us = gameModuleFromFiles(files(), 'us').module, jp = gameModuleFromFiles(files(), 'jp').module;
+  assert.deepEqual(us.partNotes, { Main: 'us main', Boot: 'us boot', code_0080DF: 'by address' });
+  assert.deepEqual([jp.partNotes, jp.comments], [{ Main: 'us main', Boot: 'jp boot' }, {}]);
 });
 
 test('own keeps a shared file from being inherited', () => {
