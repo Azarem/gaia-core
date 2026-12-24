@@ -39,6 +39,7 @@ New project: 01, 03, 04, 05, then the topic pages as you reach them. Old reposit
 | [14 Naming, notes, docs](14-naming-notes-docs.md) | You name or document anything |
 | [15 Pitfalls](15-pitfalls.md) | Before you start, and when something looks odd |
 | [16 Quintet reference](16-quintet-reference.md) | The game is Soul Blazer, Illusion of Gaia or Robotrek |
+| [17 Game folders](17-game-folders.md) | The game is a folder with `game.json` in `gaia-games`, not a repository of its own |
 
 ## The database
 
