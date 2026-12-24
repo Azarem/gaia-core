@@ -17,6 +17,7 @@ Search `src/` and this guide. These exist already and were nearly built again:
 | Extraction marker and removal of stale files | `extractWithSweep`, `assertExtractComplete`, `readExtractState` |
 | Kanji with a prefix byte | A dictionary with `command`, and raw strings `!` ([09](09-strings.md#dictionaries)) |
 | A list inside a record with its own count | `Type[@N]` ([07](07-data-structs.md#counted-members)) |
+| A COP command with a list of operands | `repeat` with `count` or `until` in `copdef.json` ([06](06-code.md#cop-commands)) |
 | A name for a two-byte text command | `subNames` ([09](09-strings.md#commands)) |
 | A text command with a list and its count | `Type[@N]` in `types` ([09](09-strings.md#commands)) |
 | A pointer into the middle of something | `rewrites.json` |

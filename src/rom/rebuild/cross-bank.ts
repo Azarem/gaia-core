@@ -1,5 +1,6 @@
 import type { DbRoot } from '../../database/root';
-import type { CopDef } from '../../database/cop';
+import { expandCopParts, type CopDef } from '../../database/cop';
+import { TypedNumber } from '../../types/operands';
 import { Address, MemoryMapMode } from '../../types/addressing';
 import type { ChunkFile } from '../../types/files';
 import type { AsmBlock, Op } from '../../types/assembly';
@@ -21,11 +22,17 @@ export function parseBankHint(type: string): BankHint | undefined {
   return { kind: match[1] ? 'label' : 'fixed', bank: parseInt(match[2], 16) };
 }
 
-/** The type of COP operand `index` (0 = first after the id). A command with `conditions` has several operand lists. */
+/**
+ * The type of COP operand `index` (0 = first after the id). A command with `conditions` has several operand lists,
+ * and a list part has as many items as the operands say: the first operand list that fits them gives the type.
+ */
 function copOperandType(cop: CopDef, op: Op, index: number): string | undefined {
-  const count = op.operands.length - 1;
-  if (cop.parts.length === count) return cop.parts[index];
-  return cop.conditions?.find(condition => condition.parts.length === count)?.parts[index];
+  const values = op.operands.slice(1).map(o => o instanceof TypedNumber ? o.value : undefined);
+  for (const parts of [cop.parts, ...(cop.conditions ?? []).map(condition => condition.parts)]) {
+    const types = expandCopParts(parts, values);
+    if (types) return types[index];
+  }
+  return undefined;
 }
 
 const hex = (bank: number): string => '$' + bank.toString(16).toUpperCase().padStart(2, '0');

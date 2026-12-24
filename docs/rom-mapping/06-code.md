@@ -131,6 +131,11 @@ Only for games that use `COP` as a script call (the Quintet games). `copdef.json
 - `parts`: the operands. Basic types and pointers only, no structs. Bank hints work (`&Code$2`).
 - `halt`: code does not go on after the command.
 - `conditions`: other operands depending on a byte: `{ "offset", "value", "logic", "parts" }`.
+- A list whose length the operands give is a part of its own, `{ "repeat": [types], ... }`, with one of:
+  - `"count"`: the number of items, a sum of numbers and `@N`, the value of part N (decimal, from 0 after the id; a `Byte` or `Word` before the list). `{ "repeat": ["&Code"], "count": "@1-@0+1" }` after two bytes reads a pointer for every index from the first byte to the second.
+  - `"until"`: items up to and with the first one whose first operand matches a condition, `operand & mask === value`. The first type of the item must be `Byte` or `Word`. `{ "repeat": ["Word"], "until": [{ "mask": 32768, "value": 32768 }, { "mask": 61440, "value": 0 }] }` reads words until one has bit 15 set or its top four bits clear.
+
+  The operands of a list print inline with the others, `COP [IfFlags] ( #$2010, #$0012, &code_009234 )`, and the rebuild writes them as the text has them. A list that cannot be read (a count below 0 or above 256, no end item within 256 items: data decoded as code) ends the command and the code there, as `halt` does.
 
 If the COP vector points at a bare `RTI`, as in Brain Lord, the game has no COP script, and a `COP` in the output means decoded data. Such a game often has its own interpreter: map its scripts as structs, see [07](07-data-structs.md#scripts).
 

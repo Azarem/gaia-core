@@ -7,6 +7,7 @@ import { ChunkFile, DbRootUtils, RomWriter, snes, parseBankHint } from '../../di
 const copdef = {
   near: { id: 1, parts: ['&Code'] }, fixed: { id: 2, parts: ['&Code$1'] }, follows: { id: 3, parts: ['&Code$*1'] },
   data: { id: 4, parts: ['&Code$$'] }, far: { id: 5, parts: ['Byte', 'Word'] },
+  table: { id: 6, parts: ['Byte', 'Byte', { repeat: ['&Code$1'], count: '@1-@0+1' }] },
 };
 /** LoROM, two files; `Target` is pinned to bank 2. */
 const build = async (code, { patch, config, target = '?BANK 02\nTarget {\n RTS\n}\n' } = {}) => {
@@ -36,6 +37,9 @@ test('calls and COP operands into another bank fail and name both labels', async
   await fails('JSR $&Target', {}, /source\.Source: JSR &target\.Target is in bank \$02, not in bank \$01/);
   await fails('JMP $&Target');
   await fails('COP [near] ( &Target )');
+  // an operand of a list has the type of its list
+  await fails('COP [table] ( #00, #01, &Source, &Target )', {}, /\(&Code\$1 of table\)/);
+  await build('COP [table] ( #00, #00, &Source )');
   await build('JSL $@Target');
   await build('LDA #$&Target');
   await build('JSR $&Target', { config: { allowCrossBank: ['Source'] } });

@@ -8,7 +8,8 @@ import {
   Byte,
   Word,
 } from '../../types';
-import type { CopDef } from '../../database';
+import type { CopDef, CopPart } from '../../database';
+import { copListCount, copListEnds, COP_LIST_MAX } from '../../database/cop';
 import type { BlockReader } from './blocks';
 import { TransformProcessor } from './transforms';
 import { Registers } from '../../assembly';
@@ -53,7 +54,65 @@ export class CopCommandProcessor {
       }
     }
 
-    for (let partStr of parts) {
+    // Values of the plain parts by part index, for list counts
+    const values: (number | undefined)[] = [];
+    const complete = this.readParts(parts, operands, reg, values);
+
+    // A list that cannot be read (data decoded as code) ends the command and the code, as halt does
+    if(copDef.halt || !complete) {
+      this._blockReader.noteType(this._romDataReader.position, "~Branch", true, reg);
+    }
+  }
+
+  /**
+   * Reads the operands of the parts; a list part reads as many items as its count or its end item says. Returns false
+   * when a list cannot be read: a count below 0 or above COP_LIST_MAX, or no end item within COP_LIST_MAX items. The
+   * operands read up to that list stay, the rest is not read.
+   */
+  private readParts(parts: CopPart[], operands: unknown[], reg: Registers, values: (number | undefined)[]): boolean {
+    for (const [index, part] of parts.entries()) {
+      if (typeof part === 'string') {
+        values[index] = this.readPart(part, operands, reg);
+        continue;
+      }
+      let n: number | undefined;
+      if (part.count !== undefined) {
+        try { n = copListCount(part, values); } catch { n = undefined; }
+      } else {
+        n = this.countUntil(part.repeat, (v) => copListEnds(part, v));
+      }
+      if (n === undefined) return false;
+      for (let i = 0; i < n; i++) for (const p of part.repeat) this.readPart(p, operands, reg);
+    }
+    return true;
+  }
+
+  /** Items of an until list from the current position, looked up without reading; undefined without an end item. */
+  private countUntil(repeat: string[], ends: (value: number) => boolean): number | undefined {
+    const size = repeat.reduce((sum, p) => sum + this.partSize(p), 0);
+    const rom = this._romDataReader.romData;
+    let at = this._romDataReader.position;
+    for (let i = 0; i < COP_LIST_MAX; i++, at += size) {
+      if (at + size > rom.length) return undefined;
+      const value = this.partSize(repeat[0]) === 1 ? rom[at] : rom[at] | (rom[at + 1] << 8);
+      if (ends(value)) return i + 1;
+    }
+    return undefined;
+  }
+
+  /** Bytes of one operand type. */
+  private partSize(partStr: string): number {
+    const bankHintIx = partStr.indexOf('$');
+    if (bankHintIx > 0) partStr = partStr.substring(0, bankHintIx);
+    const addrType = Address.typeFromCode(partStr[0]);
+    const memberType = this.tryParseMemberType(addrType !== AddressType.Unknown ? addrType.toString() : partStr);
+    if (memberType === null) throw new Error('Cannot use structs in cop def');
+    return this.getMemberTypeSize(memberType);
+  }
+
+  /** Reads one operand; returns its value when it is a plain Byte or Word. */
+  private readPart(partStr: string, operands: unknown[], reg: Registers): number | undefined {
+    {
       let bank : number | null = null;
 
       //Trim the end for bank hints
@@ -83,6 +142,7 @@ export class CopCommandProcessor {
       const xform = this._transformProcessor.getTransform();
       const op = this.readMemberTypeValue(memberType, partStr, isPtr, referenceType, addrType, bank);
       operands.push(this._transformProcessor.applyTransform(xform, op));
+      return !isPtr && (memberType === MemberType.Byte || memberType === MemberType.Word) ? (op as Byte | Word).value : undefined;
 
       // If there is a label, ignore reading and use the label instead
       // const label = this._blockReader._root.labels[this._romDataReader.position];
@@ -93,10 +153,6 @@ export class CopCommandProcessor {
       //   operands.push(this.readMemberTypeValue(memberType, partStr, isPtr, referenceType, addrType, bank));
       // }
 
-    }
-
-    if(copDef.halt) {
-      this._blockReader.noteType(this._romDataReader.position, "~Branch", true, reg);
     }
   }
 
