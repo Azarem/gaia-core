@@ -33,12 +33,39 @@ const { extractedDir, romVariable } = gameWorkspace(game.folder, game.region);
 
 ## Graphics in patches
 
-Edited graphics, palettes, maps and sprites are mostly game data. A game folder holds them as asset deltas (`patches/us/fonts/gfx_fonts.bin.delta.json`): ranges to copy from the files the user extracted from their own ROM, runs of one byte, and the bytes that are in none of them. The extracted files are found by SHA-1, so renaming one does not break a delta.
+Edited graphics, palettes, maps and sprites are mostly game data. A game folder does not hold them, but a patch for each: an asset delta, `patches/us/fonts/gfx_fonts.bin.delta.json` for `gfx_fonts.bin`.
 
-- `encodeAssetDelta(name, data, sources)` and `applyAssetDelta(delta, find)` handle one file and read nothing from disk. An editor encodes on save and applies before a build.
-- `packPatchAssets` and `unpackPatchAssets` do the same for folders.
+```json
+{
+  "format": 1,
+  "size": 8192,
+  "sha1": "SHA-1 of the finished file",
+  "sources": [{ "name": "gfx_fonts.bin", "sha1": "SHA-1 of the extracted file" }],
+  "ops": [{ "copy": [0, 0, 1040] }, { "add": "PEJCfkJCQgA=" }, { "fill": [0, 24] }, { "copy": [0, 1072, 7120] }]
+}
+```
 
-A copy from any extracted file has at least 16 bytes, so shorter pieces that happen to match stay in the delta. The delta does not know who made the new bytes: art copied from another game is stored as new.
+The operations write the finished file from start to end:
+
+| Operation | Writes |
+|---|---|
+| `copy: [source, offset, length]` | A range of an extracted file, by its index in `sources` |
+| `fill: [byte, length]` | One byte, repeated |
+| `add: "base64"` | New bytes |
+
+**What is copied.** From the file it was made from (the same name up to the first dot, so `misc_fx.bin` belongs to `misc_fx.raw.bin`): every piece of 16 bytes or more, and shorter ones where it helps. From other files: only pieces that are recognizably theirs, 32 bytes or more with at least 8 different values. That finds an icon taken from another sheet. Shorter matches are coincidence: new art shares zeros and simple patterns with hundreds of files, and copying those would tie it to files it has nothing to do with. A file without any such piece has no `sources` and is stored as new. Assembly (`.asm`) is copied from the file of the same name only, compared without comments, address tags and empty lines.
+
+**When it is right.** `applyAssetDelta` checks the size and SHA-1 of the result and fails if they differ, so a wrong file never reaches a build. `packPatchAssets` also applies each new delta before it writes it. The unit tests do this with 3,000 random files, and check that no piece named above is stored as new.
+
+**When a source changes.** Sources are found by SHA-1, so moving or renaming an extracted file changes nothing. If its content changes, for example because the map now ends it elsewhere, the delta cannot be applied. `unpackPatchAssets` then says which file it needs and leaves the finished files of the last build in place, to pack again.
+
+**In a program.** An editor can do all of this without the user noticing:
+
+- Save: `encodeAssetDelta(name, data, sources)`, with the extracted files as `sources`.
+- Open or build: `applyAssetDelta(delta, (sha1, name) => bytes)`.
+- Both read nothing from disk. `packPatchAssets` and `unpackPatchAssets` do the same for folders.
+
+**What it cannot know.** Whether new bytes are the author's own: art copied from another game, or a graphic of this game that was recolored or redrawn in another format, is stored as new.
 
 ## Code
 

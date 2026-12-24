@@ -2,7 +2,13 @@
  * Asset deltas: graphics, palettes, maps and sprites of a patch without the game data in them.
  *
  * An edited font is mostly the font of the game. A delta (`gfx_fonts.bin.delta.json`) says which ranges to copy from
- * the files the user extracted from their own ROM, and holds only the bytes that are in none of them.
+ * the files the user extracted from their own ROM, and holds the other bytes. Copied are
+ *
+ * - from the file it was made from, the one with the same name: every piece of 16 bytes or more;
+ * - from other files: pieces that are recognizably theirs, a tile or more. New art matches unrelated files for a few
+ *   bytes all over, mostly zeros. Copying those would tie it to files it has nothing to do with.
+ *
+ * A file that has neither is stored as new, without sources.
  *
  *   encodeAssetDelta, applyAssetDelta        one file, nothing read from disk
  *   packPatchAssets, unpackPatchAssets       folders
@@ -31,14 +37,17 @@ export interface AssetSource {
     data: Uint8Array;
 }
 
-/** Shortest copy from any source: no longer piece of a source is ever stored as new bytes */
-const MIN_COPY = 16;
-/** Shortest copy from the file of the same name, anywhere and at the same offset */
-const MIN_COPY_OWN = 8;
+/** From the file of the same name: no piece of this length is ever stored as new bytes ... */
+const MIN_PIECE = 16;
+/** ... and shorter copies are made too, anywhere or at the same offset */
+const MIN_COPY = 8;
 const MIN_COPY_IN_PLACE = 4;
+/** From another file: one tile of 4 bits per pixel, with enough different bytes to be no coincidence */
+const MIN_PIECE_OTHER = 32;
+const MIN_VALUES_OTHER = 8;
 const MIN_FILL = 8;
 const WINDOW = 8;
-/** Places of one window in the target that are looked at; more only happen in repeating patterns */
+/** Places of one window that are searched for the longest match. Repeating patterns have more; `pieces` covers those. */
 const MAX_PLACES = 16;
 
 const sha1 = (data: Uint8Array) => createHash('sha1').update(data).digest('hex');
@@ -48,26 +57,35 @@ const hashAt = (data: Uint8Array, at: number) => {
     return (hash ^ hash >>> 15) >>> 0;
 };
 
+/** `gfx_fonts` for gfx_fonts.bin and gfx_fonts.raw.bin */
+const stem = (name: string) => name.split('.')[0];
+const isRecognizable = (data: Uint8Array, at: number, count: number) => count >= MIN_PIECE_OTHER && new Set(data.subarray(at, at + count)).size >= MIN_VALUES_OTHER;
+
 /** Describes `data` (the file `name`) by what it shares with `sources`. */
 export function encodeAssetDelta(name: string, data: Uint8Array, sources: AssetSource[]): AssetDelta {
     const length = new Uint32Array(data.length), from = new Int32Array(data.length).fill(-1), offset = new Uint32Array(data.length);
+    const isBase = sources.map(s => stem(s.name) === stem(name));
     const record = (at: number, count: number, source: number, start: number) => {
         if (count > length[at]) { length[at] = count; from[at] = source; offset[at] = start; }
     };
 
     const places = new Map<number, number[]>(), seen = new Uint8Array(1 << 16);
     for (let at = 0; at + WINDOW <= data.length; at++) {
-        if (data.subarray(at, at + WINDOW).every(b => b === data[at])) continue;   // a fill, or part of a longer match
+        if (isUniform(data, at)) continue;   // a fill, or part of a longer match
         const hash = hashAt(data, at), list = places.get(hash);
         if (!list) { places.set(hash, [at]); seen[hash & 0xFFFF] = 1; } else if (list.length < MAX_PLACES) list.push(at);
     }
+    /** Every piece of the target that must be copied if a source has it, and where one does: none may be missed */
+    const base = new Map<string, [source: number, start: number] | null>(), other: typeof base = new Map();
+    const pieceAt = (bytes: Uint8Array, at: number, count: number) => String.fromCharCode(...bytes.subarray(at, at + count));
+    for (let at = 0; at + MIN_PIECE <= data.length; at++) base.set(pieceAt(data, at, MIN_PIECE), null);
+    for (let at = 0; at + MIN_PIECE_OTHER <= data.length; at++) if (isRecognizable(data, at, MIN_PIECE_OTHER)) other.set(pieceAt(data, at, MIN_PIECE_OTHER), null);
 
-    // The file of the same name first: it wins when another one has the same bytes
-    const order = sources.map((_, i) => i).sort((a, b) => Number(sources[b].name === name) - Number(sources[a].name === name));
+    // The file it was made from first: it wins when another one has the same bytes
+    const order = sources.map((_, i) => i).sort((a, b) => Number(sources[b].name === name) - Number(sources[a].name === name) || Number(isBase[b]) - Number(isBase[a]));
     for (const index of order) {
-        const source = sources[index].data, isOwn = sources[index].name === name;
-        const minimum = isOwn ? MIN_COPY_OWN : MIN_COPY;
-        if (isOwn) {
+        const source = sources[index].data;
+        if (isBase[index]) {
             for (let at = 0, end = Math.min(data.length, source.length); at < end;) {
                 let count = 0;
                 while (at + count < end && data[at + count] === source[at + count]) count++;
@@ -75,16 +93,33 @@ export function encodeAssetDelta(name: string, data: Uint8Array, sources: AssetS
                 at += count + 1;
             }
         }
+        const pieces = isBase[index] ? base : other, size = isBase[index] ? MIN_PIECE : MIN_PIECE_OTHER;
         for (let start = 0; start + WINDOW <= source.length; start++) {
             const hash = hashAt(source, start);
             if (!seen[hash & 0xFFFF]) continue;
-            for (const place of places.get(hash) ?? []) {
+            const list = places.get(hash);
+            if (!list) continue;
+            if (start + size <= source.length) {
+                const piece = pieceAt(source, start, size);
+                if (pieces.get(piece) === null) pieces.set(piece, [index, start]);
+            }
+            for (const place of list) {
                 if (place > 0 && start > 0 && data[place - 1] === source[start - 1] && !isUniform(data, place - 1)) continue;   // found from its start
                 let first = place, begin = start, end = place, last = start;
                 while (first > 0 && begin > 0 && data[first - 1] === source[begin - 1]) { first--; begin--; }
                 while (end < data.length && last < source.length && data[end] === source[last]) { end++; last++; }
-                if (end - first >= minimum) record(first, end - first, index, begin);
+                if (isBase[index] ? end - first >= MIN_COPY : isRecognizable(data, first, end - first)) record(first, end - first, index, begin);
             }
+        }
+    }
+    for (const [pieces, size] of [[base, MIN_PIECE], [other, MIN_PIECE_OTHER]] as const) {
+        for (let at = 0; at + size <= data.length; at++) {
+            const found = length[at] < size && pieces.get(pieceAt(data, at, size));
+            if (!found) continue;
+            const [index, start] = found, source = sources[index].data;
+            let count = size;
+            while (at + count < data.length && start + count < source.length && data[at + count] === source[start + count]) count++;
+            record(at, count, index, start);
         }
     }
     // The rest of a match is a match too
@@ -97,7 +132,7 @@ export function encodeAssetDelta(name: string, data: Uint8Array, sources: AssetS
         let run = 1;
         while (at + run < data.length && data[at + run] === data[at]) run++;
         const count = length[at], source = from[at];
-        const minimum = source < 0 ? Infinity : sources[source].name !== name ? MIN_COPY : offset[at] === at ? MIN_COPY_IN_PLACE : MIN_COPY_OWN;
+        const minimum = source < 0 ? Infinity : !isBase[source] ? MIN_PIECE_OTHER : offset[at] === at ? MIN_COPY_IN_PLACE : MIN_COPY;
         if (run >= MIN_FILL && run >= count) {
             flush(at);
             ops.push({ fill: [data[at], run] });
@@ -123,7 +158,7 @@ export function applyAssetDelta(delta: AssetDelta, find: (sha1: string, name: st
     if (delta.format !== 1) throw new Error(`asset delta format ${delta.format} is not supported`);
     const sources = delta.sources.map(source => {
         const data = find(source.sha1, source.name);
-        if (!data) throw new Error(`needs ${source.name} as extracted from the original ROM (SHA-1 ${source.sha1}); extract again`);
+        if (!data) throw new Error(`needs ${source.name} as it was extracted when the delta was made (SHA-1 ${source.sha1})`);
         return data;
     });
     const result = new Uint8Array(delta.size);
@@ -149,17 +184,19 @@ export function applyAssetDelta(delta: AssetDelta, find: (sha1: string, name: st
 const filesIn = (folder: string): string[] => existsSync(folder)
     ? readdirSync(folder, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name)).sort() : [];
 const isText = (path: string) => path.endsWith('.asm');
-/** Extracted files that art can come from. Code and text are not: they have address tags, and patches name them. */
-const isAsset = (path: string) => !/\.(json|fill|packed)$/.test(path) && (!isText(path) || path.endsWith('.sprite.asm'));
+const isAsset = (path: string) => !/\.(json|fill|packed)$/.test(path);
 /** Assembly has LF line ends, whatever Git or an editor made of them */
 const readAsset = (path: string): Uint8Array => isText(path) ? Buffer.from(readFileSync(path, 'utf-8').replace(/\r\n/g, '\n')) : readFileSync(path);
+/** Extracted assembly counts without comments: address tags and notes come from the map, not from the ROM */
+const readSource = (path: string): Uint8Array => isText(path) ? Buffer.from(readFileSync(path, 'utf-8').replace(/\r\n/g, '\n').replace(/[ \t]*;.*$/gm, '').replace(/^\s*\n/gm, '')) : readFileSync(path);
 
 /** Writes a delta to `patchesDir` for every file in `workDir`. Returns what was written, with the number of new bytes. */
 export function packPatchAssets(workDir: string, extractedDir: string, patchesDir: string): { file: string; size: number; added: number }[] {
-    const sources = filesIn(extractedDir).filter(isAsset).map(path => ({ name: basename(path), text: isText(path), data: readAsset(path) }));
+    const sources = filesIn(extractedDir).filter(isAsset).map(path => ({ name: basename(path), text: isText(path), data: readSource(path) }));
     return filesIn(workDir).map(path => {
         const data = readAsset(path), name = basename(path);
-        const delta = encodeAssetDelta(name, data, sources.filter(s => s.text === isText(path)));
+        // Lines of assembly look alike everywhere: only the file it was made from counts
+        const delta = encodeAssetDelta(name, data, sources.filter(s => s.text === isText(path) && (!s.text || stem(s.name) === stem(name))));
         applyAssetDelta(delta, hash => sources.find(s => sha1(s.data) === hash)?.data);
         const file = relative(workDir, path).replaceAll('\\', '/') + ASSET_DELTA_EXTENSION;
         mkdirSync(dirname(join(patchesDir, file)), { recursive: true });
@@ -174,20 +211,32 @@ const formatDelta = ({ sources, ops, ...head }: AssetDelta) => {
     return `{\n${Object.entries(head).map(([key, value]) => `  "${key}": ${JSON.stringify(value)},\n`).join('')}  "sources": ${list(sources)},\n  "ops": ${list(ops)}\n}\n`;
 };
 
-/** Builds every delta of `patchesDir` in `outDir`, which is emptied first. Returns the number of files. */
+/**
+ * Builds every delta of `patchesDir` in `outDir`, in place of what was there. Returns the number of files.
+ * When a source has changed, `outDir` stays as it was: it still has the finished files, to pack them again.
+ */
 export function unpackPatchAssets(patchesDir: string, extractedDir: string, outDir: string): number {
-    rmSync(outDir, { recursive: true, force: true });
-    const deltas = filesIn(patchesDir).filter(path => path.endsWith(ASSET_DELTA_EXTENSION));
-    if (!deltas.length) return 0;
-    const byHash = new Map<string, Uint8Array>();
-    for (const path of filesIn(extractedDir).filter(isAsset)) { const data = readAsset(path); byHash.set(sha1(data), data); }
-    for (const path of deltas) {
-        const out = join(outDir, relative(patchesDir, path).slice(0, -ASSET_DELTA_EXTENSION.length));
-        let data: Uint8Array;
-        try { data = applyAssetDelta(JSON.parse(readFileSync(path, 'utf-8')), hash => byHash.get(hash)); }
-        catch (error) { throw new Error(`${path}: ${(error as Error).message}`); }
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, data);
+    const deltas = filesIn(patchesDir).filter(path => path.endsWith(ASSET_DELTA_EXTENSION)).map(path => ({ path, delta: JSON.parse(readFileSync(path, 'utf-8')) as AssetDelta }));
+    const names = new Set(deltas.flatMap(({ delta }) => delta.sources.map(s => s.name))), byHash = new Map<string, Uint8Array>();
+    const add = (paths: string[]) => { for (const path of paths) { const data = readSource(path); byHash.set(sha1(data), data); } };
+    if (names.size) {
+        const assets = filesIn(extractedDir).filter(isAsset), isNamed = (path: string) => names.has(basename(path));
+        add(assets.filter(isNamed));
+        // A renamed file: look at all of them
+        if (deltas.some(({ delta }) => delta.sources.some(s => !byHash.has(s.sha1)))) add(assets.filter(path => !isNamed(path)));
     }
-    return deltas.length;
+    const files = deltas.map(({ path, delta }) => {
+        const file = relative(patchesDir, path).slice(0, -ASSET_DELTA_EXTENSION.length);
+        try { return { file, data: applyAssetDelta(delta, hash => byHash.get(hash)) }; }
+        catch (error) {
+            const last = join(outDir, file);
+            throw new Error(`${path}: ${(error as Error).message}` + (existsSync(last) ? `. The file from the last build is still there; pack it again: ${last}` : ''));
+        }
+    });
+    rmSync(outDir, { recursive: true, force: true });
+    for (const { file, data } of files) {
+        mkdirSync(dirname(join(outDir, file)), { recursive: true });
+        writeFileSync(join(outDir, file), data);
+    }
+    return files.length;
 }
