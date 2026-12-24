@@ -53,7 +53,19 @@ The operations write the finished file from start to end:
 | `fill: [byte, length]` | One byte, repeated |
 | `add: "base64"` | New bytes |
 
-**What is copied.** From the file it was made from (the same name up to the first dot, so `misc_fx.bin` belongs to `misc_fx.raw.bin`): every piece of 16 bytes or more, and shorter ones where it helps. From other files: only pieces that are recognizably theirs, 32 bytes or more with at least 8 different values. That finds an icon taken from another sheet. Shorter matches are coincidence: new art shares zeros and simple patterns with hundreds of files, and copying those would tie it to files it has nothing to do with. A file without any such piece has no `sources` and is stored as new. Assembly (`.asm`) is copied from the file of the same name only, compared without comments, address tags and empty lines.
+**What is copied.** From the file it was made from (the same name up to the first dot, so `misc_fx.bin` belongs to `misc_fx.raw.bin`): every piece of 16 bytes or more, and shorter ones where it helps. From other files: only pieces that are recognizably theirs, 32 bytes or more with at least 8 different values. That finds an icon taken from another sheet. Shorter matches are coincidence: new art shares zeros and simple patterns with hundreds of files, and copying those would tie it to files it has nothing to do with. A file without any such piece has no `sources` and is stored as new.
+
+**Assembly.** What counts is what the file holds:
+
+- *Only sprite data* (`.sprite.asm`, and tables such as `spriteset_*.asm`): this is binary data shown as text, so its delta is about the bytes. `readSpriteAsm` turns both the edited and the extracted file into bytes, and `spriteBytesToAsm` writes the assembly again. Renamed labels, other notes, or more or fewer lines in the extract therefore change nothing. Next to the operations, the delta keeps what the author wrote: `notes` (the comment lines at the top), `bank` (the `?BANK` line) and `names` (labels by offset). Labels made from an address are made again. Comments between the data are not kept, and `npm run pack` says so.
+- *Anything else*: code and tables are stored as they are, as text. There is no delta, so they do not depend on an extract at all.
+
+```json
+{ "format": 1, "sprite": true, "bank": "17", "size": 426, "sha1": "…",
+  "notes": ["; Aura ability"], "names": { "0": "spriteset_aura", "6": "aura_anim_00_spark_in" },
+  "sources": [{ "name": "spriteset_aura.asm", "sha1": "SHA-1 of its bytes" }],
+  "ops": [{ "copy": [0, 0, 79] }, { "add": "Dg==" }, { "copy": [0, 80, 346] }] }
+```
 
 **When it is right.** `applyAssetDelta` checks the size and SHA-1 of the result and fails if they differ, so a wrong file never reaches a build. `packPatchAssets` also applies each new delta before it writes it. The unit tests do this with 3,000 random files, and check that no piece named above is stored as new.
 
@@ -61,8 +73,8 @@ The operations write the finished file from start to end:
 
 **In a program.** An editor can do all of this without the user noticing:
 
-- Save: `encodeAssetDelta(name, data, sources)`, with the extracted files as `sources`.
-- Open or build: `applyAssetDelta(delta, (sha1, name) => bytes)`.
+- Save: `encodeAssetDelta(name, data, sources)`, with the extracted files as `sources`: `{ name, data }` each.
+- Open or build: `applyAssetDelta(delta, sources)`, with the same list. It finds what it needs by SHA-1.
 - Both read nothing from disk. `packPatchAssets` and `unpackPatchAssets` do the same for folders.
 
 **What it cannot know.** Whether new bytes are the author's own: art copied from another game, or a graphic of this game that was recolored or redrawn in another format, is stored as new.

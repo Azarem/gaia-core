@@ -27,7 +27,7 @@
     "dev": "tsdown --watch",
     "type-check": "tsc --noEmit",
     "clean": "rm -rf dist",
-    "publish": "tsdown && npm publish --access public"
+    "release": "npm run type-check && npm run build && npm publish"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

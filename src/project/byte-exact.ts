@@ -79,6 +79,7 @@ export async function testByteExact(module: DbGameRomModule, options: ByteExactT
     const root = pinnedRoot();
     let sources = await DbRootUtils.applyFolder(root, extractedPath);
     if (mapping) {
+        console.log('Byte-exact test: reads the asm from the ROM a second time, in memory. The extracted asm is made for reading, and leaves out what byteExact.json lists');
         const fromRom = readExactSources(original, pinnedRoot(), root);
         const names = new Set(fromRom.map(file => file.name));
         sources = [...sources.filter(file => !file.textData && !names.has(file.name)), ...fromRom];

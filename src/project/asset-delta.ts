@@ -10,20 +10,26 @@
  *
  * A file that has neither is stored as new, without sources.
  *
+ * A sprite map (`.sprite.asm`, or any assembly that holds nothing else) is data shown as assembly. Its delta is about the bytes, on both sides: names, notes and
+ * the number of lines in an extract do not matter. Other assembly has no delta, a patch holds it as it is.
+ *
  *   encodeAssetDelta, applyAssetDelta        one file, nothing read from disk
  *   packPatchAssets, unpackPatchAssets       folders
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { readSpriteAsm, spriteAsmToBytes, spriteBytesToAsm, type SpriteAsmText } from '../sprites/sprite-asm';
 
 export const ASSET_DELTA_EXTENSION = '.delta.json';
 
-/** `copy`: source index, offset, length. `fill`: byte, length. `add`: new bytes in base64. */
+/** `copy`: source index, first byte, number of bytes. `fill`: byte, how often. `add`: new bytes in base64 */
 export type AssetDeltaOp = { copy: [number, number, number] } | { fill: [number, number] } | { add: string };
 
-export interface AssetDelta {
+export interface AssetDelta extends SpriteAsmText {
     format: 1;
+    /** The bytes are a sprite map, and the file is its assembly */
+    sprite?: true;
     /** Of the finished file */
     size: number;
     sha1: string;
@@ -32,6 +38,7 @@ export interface AssetDelta {
     ops: AssetDeltaOp[];
 }
 
+/** An extracted file, as extraction wrote it */
 export interface AssetSource {
     name: string;
     data: Uint8Array;
@@ -57,12 +64,40 @@ const hashAt = (data: Uint8Array, at: number) => {
     return (hash ^ hash >>> 15) >>> 0;
 };
 
+const isAsm = (name: string) => name.endsWith('.asm');
+const decode = (data: Uint8Array) => new TextDecoder().decode(data);
+/** Whether the file is a sprite map. A `.sprite.asm` must be one, whatever is wrong with it now. */
+function isSprite({ name, data }: AssetSource): boolean {
+    if (name.endsWith('.sprite.asm')) return true;
+    if (!isAsm(name)) return false;
+    const text = decode(data);
+    if (!/^\s*sprite[-_]group\s*</m.test(text)) return false;
+    try { return spriteAsmToBytes(text).length > 0; } catch { return false; }
+}
+
+/** What a delta copies from, and what the SHA-1 of a source is about. Undefined for assembly that is no sprite data. */
+function sourceData({ name, data }: AssetSource): Uint8Array | undefined {
+    if (!isAsm(name)) return data;
+    try { return spriteAsmToBytes(decode(data)); } catch { return undefined; }
+}
+
 /** `gfx_fonts` for gfx_fonts.bin and gfx_fonts.raw.bin */
 const stem = (name: string) => name.split('.')[0];
 const isRecognizable = (data: Uint8Array, at: number, count: number) => count >= MIN_PIECE_OTHER && new Set(data.subarray(at, at + count)).size >= MIN_VALUES_OTHER;
 
 /** Describes `data` (the file `name`) by what it shares with `sources`. */
 export function encodeAssetDelta(name: string, data: Uint8Array, sources: AssetSource[]): AssetDelta {
+    if (!isSprite({ name, data })) {
+        if (isAsm(name)) throw new Error('assembly has no delta: a patch holds it as it is');
+        return encodeBytes(name, data, sources.filter(s => !isAsm(s.name)));
+    }
+    const { bytes, comments, ...text } = readSpriteAsm(decode(data));
+    const maps = sources.filter(s => isSprite(s)).flatMap(s => { const bytes = sourceData(s); return bytes ? [{ name: s.name, data: bytes }] : []; });
+    const { format, ...delta } = encodeBytes(name, bytes, maps);
+    return { format, sprite: true, ...text, ...delta };
+}
+
+function encodeBytes(name: string, data: Uint8Array, sources: AssetSource[]): AssetDelta {
     const length = new Uint32Array(data.length), from = new Int32Array(data.length).fill(-1), offset = new Uint32Array(data.length);
     const isBase = sources.map(s => stem(s.name) === stem(name));
     const record = (at: number, count: number, source: number, start: number) => {
@@ -153,14 +188,25 @@ function isUniform(data: Uint8Array, at: number): boolean {
     return true;
 }
 
-/** Builds the file again. `find` returns an extracted file by its SHA-1. */
-export function applyAssetDelta(delta: AssetDelta, find: (sha1: string, name: string) => Uint8Array | undefined): Uint8Array {
+/** Builds the file again from the extracted files. They are found by SHA-1, those with the right name first. */
+export function applyAssetDelta(delta: AssetDelta, files: readonly AssetSource[]): Uint8Array {
     if (delta.format !== 1) throw new Error(`asset delta format ${delta.format} is not supported`);
+    const find = (hash: string, among: readonly AssetSource[]) => {
+        for (const file of among) { const data = sourceData(file); if (data && sha1(data) === hash) return data; }
+        return undefined;
+    };
     const sources = delta.sources.map(source => {
-        const data = find(source.sha1, source.name);
+        const kind = files.filter(file => isAsm(file.name) === (delta.sprite === true));
+        const data = find(source.sha1, kind.filter(file => file.name === source.name)) ?? find(source.sha1, kind.filter(file => file.name !== source.name));
         if (!data) throw new Error(`needs ${source.name} as it was extracted when the delta was made (SHA-1 ${source.sha1})`);
         return data;
     });
+    const result = applyBinary(delta, sources);
+    if (result.length !== delta.size || sha1(result) !== delta.sha1) throw new Error('the asset delta is damaged: the result is not the file it was made from');
+    return delta.sprite ? new TextEncoder().encode(spriteBytesToAsm(result, delta)) : result;
+}
+
+function applyBinary(delta: AssetDelta, sources: Uint8Array[]): Uint8Array {
     const result = new Uint8Array(delta.size);
     let at = 0;
     const put = (bytes: Uint8Array) => {
@@ -177,38 +223,51 @@ export function applyAssetDelta(delta: AssetDelta, find: (sha1: string, name: st
             put(sources[source].subarray(start, start + count));
         }
     }
-    if (at !== delta.size || sha1(result) !== delta.sha1) throw new Error('the asset delta is damaged: the result is not the file it was made from');
+    if (at !== delta.size) throw new Error('the asset delta is damaged: it holds less than its size');
     return result;
 }
 
 const filesIn = (folder: string): string[] => existsSync(folder)
     ? readdirSync(folder, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name)).sort() : [];
-const isText = (path: string) => path.endsWith('.asm');
-const isAsset = (path: string) => !/\.(json|fill|packed)$/.test(path);
-/** Assembly has LF line ends, whatever Git or an editor made of them */
-const readAsset = (path: string): Uint8Array => isText(path) ? Buffer.from(readFileSync(path, 'utf-8').replace(/\r\n/g, '\n')) : readFileSync(path);
-/** Extracted assembly counts without comments: address tags and notes come from the map, not from the ROM */
-const readSource = (path: string): Uint8Array => isText(path) ? Buffer.from(readFileSync(path, 'utf-8').replace(/\r\n/g, '\n').replace(/[ \t]*;.*$/gm, '').replace(/^\s*\n/gm, '')) : readFileSync(path);
+/** The extracted files that a delta can copy from. Each is read when it is needed. */
+function assetsIn(extractedDir: string): AssetSource[] {
+    return filesIn(extractedDir).filter(path => !/\.(json|fill|packed)$/.test(path)).map(path => {
+        let data: Uint8Array | undefined;
+        return { name: basename(path), get data() { return data ??= readFileSync(path); } };
+    });
+}
 
-/** Writes a delta to `patchesDir` for every file in `workDir`. Returns what was written, with the number of new bytes. */
-export function packPatchAssets(workDir: string, extractedDir: string, patchesDir: string): { file: string; size: number; added: number }[] {
-    const sources = filesIn(extractedDir).filter(isAsset).map(path => ({ name: basename(path), text: isText(path), data: readSource(path) }));
+/**
+ * Writes every file of `workDir` to `patchesDir`: a delta, or the file itself for assembly that is no sprite map.
+ * Returns what was written, with the number of new bytes (none for assembly). `comments`: those between the data of a
+ * sprite map, which its delta does not keep.
+ */
+export function packPatchAssets(workDir: string, extractedDir: string, patchesDir: string): { file: string; size: number; added?: number; comments?: number }[] {
+    const sources = assetsIn(extractedDir);
     return filesIn(workDir).map(path => {
-        const data = readAsset(path), name = basename(path);
-        // Lines of assembly look alike everywhere: only the file it was made from counts
-        const delta = encodeAssetDelta(name, data, sources.filter(s => s.text === isText(path) && (!s.text || stem(s.name) === stem(name))));
-        applyAssetDelta(delta, hash => sources.find(s => sha1(s.data) === hash)?.data);
-        const file = relative(workDir, path).replaceAll('\\', '/') + ASSET_DELTA_EXTENSION;
-        mkdirSync(dirname(join(patchesDir, file)), { recursive: true });
-        writeFileSync(join(patchesDir, file), formatDelta(delta));
-        return { file, size: data.length, added: delta.ops.reduce((sum, op) => sum + ('add' in op ? Buffer.from(op.add, 'base64').length : 0), 0) };
+        const name = relative(workDir, path).replaceAll('\\', '/'), target = join(patchesDir, name), data = readFileSync(path);
+        mkdirSync(dirname(target), { recursive: true });
+        if (isAsm(name) && !isSprite({ name, data })) {
+            const text = decode(data).replace(/\r\n/g, '\n');
+            writeFileSync(target, text);
+            rmSync(target + ASSET_DELTA_EXTENSION, { force: true });   // it would win over the text
+            return { file: name, size: Buffer.byteLength(text) };
+        }
+        let delta: AssetDelta;
+        try { delta = encodeAssetDelta(basename(path), data, sources); }
+        catch (error) { throw new Error(`${path}: ${(error as Error).message}`); }
+        applyAssetDelta(delta, sources);
+        writeFileSync(target + ASSET_DELTA_EXTENSION, formatDelta(delta));
+        rmSync(target, { force: true });   // the file itself, from before it was packed
+        const added = delta.ops.reduce((sum, op) => sum + ('add' in op ? Buffer.from(op.add, 'base64').length : 0), 0);
+        return { file: name + ASSET_DELTA_EXTENSION, size: delta.size, added, comments: isAsm(name) ? readSpriteAsm(decode(data)).comments : 0 };
     });
 }
 
 /** One op per line, so that Git shows what changed */
-const formatDelta = ({ sources, ops, ...head }: AssetDelta) => {
-    const list = (items: unknown[]) => items.length ? `[\n    ${items.map(i => JSON.stringify(i)).join(',\n    ')}\n  ]` : '[]';
-    return `{\n${Object.entries(head).map(([key, value]) => `  "${key}": ${JSON.stringify(value)},\n`).join('')}  "sources": ${list(sources)},\n  "ops": ${list(ops)}\n}\n`;
+const formatDelta = ({ sources, ops, notes, names, ...head }: AssetDelta) => {
+    const list = (items: unknown[]) => items.length ? `[\n    ${items.map(item => JSON.stringify(item)).join(',\n    ')}\n  ]` : '[]';
+    return `{\n${Object.entries(head).map(([key, value]) => `  "${key}": ${JSON.stringify(value)},\n`).join('')}${notes ? `  "notes": ${list(notes)},\n` : ''}${names ? `  "names": ${JSON.stringify(names, null, 2).replace(/\n/g, '\n  ')},\n` : ''}  "sources": ${list(sources)},\n  "ops": ${list(ops)}\n}\n`;
 };
 
 /**
@@ -217,17 +276,10 @@ const formatDelta = ({ sources, ops, ...head }: AssetDelta) => {
  */
 export function unpackPatchAssets(patchesDir: string, extractedDir: string, outDir: string): number {
     const deltas = filesIn(patchesDir).filter(path => path.endsWith(ASSET_DELTA_EXTENSION)).map(path => ({ path, delta: JSON.parse(readFileSync(path, 'utf-8')) as AssetDelta }));
-    const names = new Set(deltas.flatMap(({ delta }) => delta.sources.map(s => s.name))), byHash = new Map<string, Uint8Array>();
-    const add = (paths: string[]) => { for (const path of paths) { const data = readSource(path); byHash.set(sha1(data), data); } };
-    if (names.size) {
-        const assets = filesIn(extractedDir).filter(isAsset), isNamed = (path: string) => names.has(basename(path));
-        add(assets.filter(isNamed));
-        // A renamed file: look at all of them
-        if (deltas.some(({ delta }) => delta.sources.some(s => !byHash.has(s.sha1)))) add(assets.filter(path => !isNamed(path)));
-    }
+    const sources = deltas.length ? assetsIn(extractedDir) : [];
     const files = deltas.map(({ path, delta }) => {
         const file = relative(patchesDir, path).slice(0, -ASSET_DELTA_EXTENSION.length);
-        try { return { file, data: applyAssetDelta(delta, hash => byHash.get(hash)) }; }
+        try { return { file, data: applyAssetDelta(delta, sources) }; }
         catch (error) {
             const last = join(outDir, file);
             throw new Error(`${path}: ${(error as Error).message}` + (existsSync(last) ? `. The file from the last build is still there; pack it again: ${last}` : ''));
